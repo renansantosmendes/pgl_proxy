@@ -1,5 +1,7 @@
 # PGL OpenAI Proxy
 
+![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-in_use-009688?logo=fastapi&logoColor=white) ![uvicorn](https://img.shields.io/badge/uvicorn-in_use-499848) ![OpenAI](https://img.shields.io/badge/OpenAI-in_use-412991?logo=openai&logoColor=white) ![Langfuse](https://img.shields.io/badge/Langfuse-in_use-000000) ![pytest](https://img.shields.io/badge/pytest-in_use-0A9EDC?logo=pytest&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-deploy-000000?logo=vercel&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-2088FF?logo=githubactions&logoColor=white)
+
 A lightweight FastAPI reverse proxy that sits between students' LangChain
 clients and the OpenAI API, so the real OpenAI API key is never exposed to
 students. Every request is traced in [Langfuse](https://langfuse.com) for
@@ -248,3 +250,15 @@ before deploying:
 > responses run longer than that limit, consider hosting the proxy on a
 > platform with long-lived processes instead (e.g. Render, Fly.io,
 > Railway).
+
+## Architecture overview
+
+```mermaid
+flowchart LR
+    repo["pgl_proxy"]
+    repo --> d0["app/"]
+    repo --> d1["db/"]
+    repo --> d2["examples/"]
+    repo --> d3["scripts/"]
+    repo --> d4["tests/"]
+```

@@ -58,6 +58,7 @@ Running locally
 """
 
 import json
+import logging
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -88,7 +89,18 @@ ALLOWED_MODELS: set[str] = {
     "gpt-4.1-nano",
     "gpt-5-nano",
     "gpt-5.4-mini",
+    "gpt-5.6-luna",
+    "gpt-6-luna",
 }
+
+#: Models that are current. Requests for any other model in ALLOWED_MODELS
+#: still work, but the proxy logs a warning that the model is obsolete.
+RECOMMENDED_MODELS: set[str] = {
+    "gpt-5.6-luna",
+    "gpt-6-luna",
+}
+
+logger = logging.getLogger(__name__)
 
 #: Embedding models students may request. text-embedding-3-small is the
 #: cheapest current OpenAI embedding model, so per-class costs stay predictable.
@@ -204,6 +216,13 @@ def validate_model(
                 f"Model '{model_name}' is not allowed. "
                 f"Allowed models: {sorted(allowed_models)}"
             ),
+        )
+
+    if allowed_models is ALLOWED_MODELS and model_name not in RECOMMENDED_MODELS:
+        logger.warning(
+            "Model '%s' is obsolete and still allowed. Recommended models: %s",
+            model_name,
+            sorted(RECOMMENDED_MODELS),
         )
 
 

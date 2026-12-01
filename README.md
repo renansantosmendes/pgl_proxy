@@ -91,6 +91,10 @@ The set of models students may request is defined in `ALLOWED_MODELS` in
 [`app/main.py`](app/main.py). Requests for any other model are rejected
 before they reach OpenAI, keeping costs predictable.
 
+Two models are recommended: `gpt-5.6-luna` and `gpt-6-luna` (`RECOMMENDED_MODELS`). The other
+allowed models still work, but each request for one logs a warning that the model is obsolete.
+The proxy does not block them, so students are not interrupted.
+
 ## Abuse protection
 
 Beyond the model allowlist, [`app/main.py`](app/main.py) applies a few more

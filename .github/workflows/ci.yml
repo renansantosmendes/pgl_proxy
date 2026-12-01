@@ -1,31 +1,239 @@
-name: CI
+name: 01 - Continuous Integration
 
 on:
-  push:
-    branches: [main]
   pull_request:
-    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  push:
+    branches:
+      - "**"
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.13"
 
 jobs:
-  test:
+  structure:
+    name: Project structure
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        python-version: ["3.11", "3.12", "3.13"]
-
+    timeout-minutes: 5
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v7
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - name: Check README and required files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s README.md || { echo "README.md is empty"; exit 1; }
+          required_files=(
+            app/main.py
+            app/config.py
+            app/db.py
+            db/schema.sql
+            vercel.json
+            requirements.txt
+            requirements-dev.txt
+            pytest.ini
+            .pylintrc
+            CLAUDE.md
+            .gitignore
+            .vercelignore
+            .github/workflows/ci.yml
+          )
+          missing=0
+          for file_path in "${required_files[@]}"; do
+            if [ ! -f "$file_path" ]; then
+              echo "Missing required file: $file_path"
+              missing=1
+            fi
+          done
+          test -d tests || { echo "Missing tests directory"; missing=1; }
+          exit $missing
+
+      - name: Check secrets are ignored and not tracked
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -qx ".env" .gitignore || { echo ".env is not in .gitignore"; exit 1; }
+          grep -qx ".env" .vercelignore || { echo ".env is not in .vercelignore"; exit 1; }
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo ".env is tracked by git"
+            exit 1
+          fi
+
+      - name: Check Vercel configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q '"app/main.py"' vercel.json || { echo "vercel.json must build app/main.py"; exit 1; }
+
+      - name: Check dependencies are pinned
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file_name in requirements.txt requirements-dev.txt; do
+            unpinned=$(grep -vE '^\s*(#|$|-r )' "$file_name" | grep -v '==' || true)
+            if [ -n "$unpinned" ]; then
+              echo "Unpinned dependencies in $file_name:"
+              echo "$unpinned"
+              exit 1
+            fi
+          done
+
+  lint:
+    name: Lint (pylint)
+    needs: structure
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.0
 
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+        run: uv pip install --system -r requirements-dev.txt
 
-      - name: Run tests
-        run: pytest -v
+      - name: Run pylint on the application and scripts (strict)
+        run: python -m pylint app scripts
+
+      - name: Run pylint on the tests
+        # Test idioms: docstrings, fixture names and imports inside tests are relaxed.
+        run: |
+          python -m pylint tests \
+            --disable=missing-function-docstring,missing-module-docstring,redefined-outer-name,import-outside-toplevel,wrong-import-position,line-too-long
+
+  unit-test:
+    name: Unit tests and coverage (Python ${{ matrix.python-version }})
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install dependencies
+        run: uv pip install --system -r requirements-dev.txt
+
+      - name: Run tests with coverage
+        run: |
+          python -m pytest \
+            --cov=app \
+            --cov-report=term \
+            --cov-report=xml:coverage.xml \
+            --cov-fail-under=80 \
+            --junitxml=junit-unit.xml
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-reports-${{ matrix.python-version }}
+          path: |
+            junit-unit.xml
+            coverage.xml
+
+  security:
+    name: Security (bandit, pip-audit, gitleaks)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (full history for secret scanning)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install dependencies
+        run: uv pip install --system -r requirements-dev.txt
+
+      - name: Run bandit on application code
+        # B608 is skipped on purpose: the table name in db.py comes from the fixed
+        # RATE_LIMIT_TABLES mapping, and every value is a bound query parameter.
+        run: python -m bandit -r app scripts -ll -s B608
+
+      - name: Audit runtime dependencies
+        run: python -m pip_audit -r requirements.txt --progress-spinner=off
+
+      - name: Scan git history for secrets (gitleaks)
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo" \
+            zricethezav/gitleaks:v8.30.1 \
+            detect --source=/repo --redact --verbose --no-banner
+
+  test-report:
+    name: Test report
+    needs: [structure, lint, unit-test, security]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Write job summary
+        run: |
+          {
+            echo "## CI summary"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            echo "| Structure | ${{ needs.structure.result }} |"
+            echo "| Lint | ${{ needs.lint.result }} |"
+            echo "| Unit tests | ${{ needs.unit-test.result }} |"
+            echo "| Security | ${{ needs.security.result }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  pipeline-success:
+    name: Pipeline success
+    needs: [structure, lint, unit-test, security, test-report]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if any required job did not succeed
+        run: |
+          if [ "${{ needs.structure.result }}" != "success" ] || \
+             [ "${{ needs.lint.result }}" != "success" ] || \
+             [ "${{ needs.unit-test.result }}" != "success" ] || \
+             [ "${{ needs.security.result }}" != "success" ]; then
+            echo "At least one job failed."
+            exit 1
+          fi

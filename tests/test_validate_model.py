@@ -1,7 +1,7 @@
+import logging
+
 import pytest
 from fastapi import HTTPException
-
-import logging
 
 from app.main import ALLOWED_MODELS, RECOMMENDED_MODELS, validate_model
 

@@ -21,6 +21,8 @@ SCHEMA_SQL_PATH = Path(__file__).resolve().parent.parent / "db" / "schema.sql"
 
 
 async def main() -> None:
+    """Apply the schema to the database named in the environment.
+    """
     schema_sql = SCHEMA_SQL_PATH.read_text(encoding="utf-8")
 
     conn = await asyncpg.connect(NEON_DATABASE_URL)

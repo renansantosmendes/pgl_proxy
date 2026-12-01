@@ -24,6 +24,13 @@ from app.config import NEON_DATABASE_URL
 
 
 async def add(registration_numbers: list[str]) -> None:
+    """Add students to the roster as active.
+
+    Parameters
+    ----------
+    registration_numbers : list[str]
+        Registration numbers to add.
+    """
     conn = await asyncpg.connect(NEON_DATABASE_URL)
     try:
         await conn.executemany(
@@ -40,6 +47,15 @@ async def add(registration_numbers: list[str]) -> None:
 
 
 async def set_active(registration_numbers: list[str], is_active: bool) -> None:
+    """Activate or deactivate students in the roster.
+
+    Parameters
+    ----------
+    registration_numbers : list[str]
+        Registration numbers to change.
+    is_active : bool
+        New status for each student.
+    """
     conn = await asyncpg.connect(NEON_DATABASE_URL)
     try:
         await conn.executemany(
@@ -53,6 +69,8 @@ async def set_active(registration_numbers: list[str], is_active: bool) -> None:
 
 
 async def list_students() -> None:
+    """Print every student in the roster with its status.
+    """
     conn = await asyncpg.connect(NEON_DATABASE_URL)
     try:
         rows = await conn.fetch(
@@ -72,6 +90,8 @@ async def list_students() -> None:
 
 
 def main() -> None:
+    """Parse the command line and run the chosen student command.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
 

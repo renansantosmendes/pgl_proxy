@@ -1,6 +1,7 @@
-fastapi
-uvicorn[standard]
-openai
-langfuse
-asyncpg
-PyJWT
+fastapi==0.143.0
+uvicorn[standard]==0.54.0
+openai==3.29.0
+langfuse==4.17.0
+asyncpg==0.32.0
+PyJWT==2.15.1
+httpx==0.28.1

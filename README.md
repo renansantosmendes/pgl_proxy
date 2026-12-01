@@ -48,18 +48,21 @@ db/
   schema.sql            DDL for the pgl_proxy.students table
 scripts/
   init_db.py             Creates the schema/table in Neon (run once)
+  import_students_csv.py Imports the roster CSV into pgl_proxy.students
   manage_students.py      CLI to add/activate/deactivate/list registration numbers
 tests/
   conftest.py        Shared fixtures (test client, mocked OpenAI/Neon calls)
   test_health.py      Tests for GET /health
   test_auth.py         Tests for the JWT authentication dependency
-  test_validate_model.py    Tests for the model allowlist logic
+  test_validate_model.py    Tests for the model allowlist and the obsolete-model warning
   test_chat_completions.py  Tests for POST /v1/chat/completions
+  test_embeddings.py   Tests for POST /v1/embeddings
 .github/workflows/
-  ci.yml              GitHub Actions pipeline (runs the test suite)
+  ci.yml              GitHub Actions pipeline: structure, lint, tests with coverage, security
+.pylintrc             Lint configuration (app and scripts strict, tests with relaxed idioms)
 vercel.json           Vercel deployment configuration
-requirements.txt      Runtime dependencies
-requirements-dev.txt  Runtime + test dependencies
+requirements.txt      Runtime dependencies, pinned
+requirements-dev.txt  Runtime + test and quality dependencies, pinned
 ```
 
 ## API
@@ -211,6 +214,16 @@ pip install -r requirements-dev.txt
 pytest -v
 ```
 
+Quality checks run in CI, and you can run them locally with the same commands:
+
+```bash
+pylint app scripts                                   # strict: must score 10/10
+pylint tests --disable=missing-function-docstring,missing-module-docstring,redefined-outer-name,import-outside-toplevel,wrong-import-position,line-too-long
+pytest --cov=app --cov-fail-under=80                 # coverage gate
+bandit -r app scripts -ll -s B608                    # security lint
+pip-audit -r requirements.txt                        # known vulnerabilities
+```
+
 The test suite mocks both the OpenAI client and the Neon lookup entirely
 (see [`tests/conftest.py`](tests/conftest.py)), so no real API key,
 database, or network access is required to run it. Test JWTs are minted
@@ -228,9 +241,21 @@ signs real ones. It covers:
 
 ## Continuous integration
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the test suite
-on every push and pull request to `main`, against Python 3.11, 3.12, and
-3.13.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request. Each job
+must pass for the pipeline to succeed:
+
+| Job | What it checks |
+| --- | --- |
+| Project structure | Required files exist, `.env` is ignored and never tracked, Vercel builds `app/main.py`, and every dependency is pinned. |
+| Lint (pylint) | `app` and `scripts` score 10/10. `tests` is checked with the test idioms relaxed. |
+| Unit tests and coverage | The suite runs on Python 3.11, 3.12 and 3.13, with a coverage gate of 80% on `app`. |
+| Security | bandit, pip-audit over the pinned requirements, and gitleaks over the full git history. |
+
+`B608` is skipped in bandit on purpose: the table name in `app/db.py` comes from the fixed
+`RATE_LIMIT_TABLES` mapping, and every value is a bound query parameter.
+
+`not-context-manager` is disabled in `.pylintrc` because pylint cannot see that Langfuse's
+`propagate_attributes` is a context manager.
 
 ## Deployment (Vercel)
 

@@ -21,6 +21,18 @@ from app.config import NEON_DATABASE_URL
 
 
 def read_roster(csv_path: Path) -> list[tuple[str, str, str, str, str, str]]:
+    """Read the student roster CSV into rows ready for the database.
+
+    Parameters
+    ----------
+    csv_path : Path
+        CSV file with the roster columns.
+
+    Returns
+    -------
+    list[tuple[str, str, str, str, str, str]]
+        Registration number, name, login id, SIS id, course and role of each row.
+    """
     with csv_path.open(encoding="utf-8") as f:
         reader = csv.DictReader(f)
         return [
@@ -37,6 +49,13 @@ def read_roster(csv_path: Path) -> list[tuple[str, str, str, str, str, str]]:
 
 
 async def main(csv_path: Path) -> None:
+    """Import the roster CSV into pgl_proxy.students.
+
+    Parameters
+    ----------
+    csv_path : Path
+        CSV file with the roster columns.
+    """
     rows = read_roster(csv_path)
 
     conn = await asyncpg.connect(NEON_DATABASE_URL)

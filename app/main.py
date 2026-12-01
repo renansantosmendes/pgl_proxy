@@ -395,7 +395,19 @@ def sanitize_payload(payload: dict) -> dict:
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(_app: FastAPI):
+    """Close the database pool when the application stops.
+
+    Parameters
+    ----------
+    _app : FastAPI
+        The application being served. Not used here.
+
+    Yields
+    ------
+    None
+        Control returns to the application while it runs.
+    """
     yield
     await close_pool()
 

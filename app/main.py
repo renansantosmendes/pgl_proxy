@@ -63,6 +63,7 @@ from fastapi import FastAPI
 
 from app.api.chat import router as chat_router
 from app.api.embeddings import router as embeddings_router
+from app.api.error_handlers import register_error_handlers
 from app.api.health import router as health_router
 from app.db import close_pool
 
@@ -99,8 +100,7 @@ app = FastAPI(
     ),
     lifespan=lifespan,
 )
-
-
+register_error_handlers(app)
 app.include_router(chat_router)
 app.include_router(embeddings_router)
 app.include_router(health_router)

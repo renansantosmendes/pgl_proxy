@@ -23,7 +23,7 @@ MAX_EMBEDDING_BODY_BYTES = 2 * 1024 * 1024
 #: Requests larger than this are rejected before being parsed as JSON.
 MAX_REQUEST_BODY_BYTES = 256 * 1024  # 256 KiB
 
-#: Per-registration_number request budget enforced in Neon (see app/db.py).
+#: Per-registration_number request budget enforced in Neon (see app/repositories/rate_limits.py).
 RATE_LIMIT_MAX_REQUESTS = 20
 RATE_LIMIT_WINDOW_SECONDS = 60
 

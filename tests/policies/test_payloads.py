@@ -1,6 +1,6 @@
 import pytest
-from fastapi import HTTPException
 
+from app.errors import InvalidRequestError
 from app.limits import (
     MAX_EMBEDDING_CHARS,
     MAX_EMBEDDING_DIMENSIONS,
@@ -34,18 +34,13 @@ def test_sanitize_payload_accepts_token_limit_at_the_cap(field):
 
 @pytest.mark.parametrize("field", ["max_tokens", "max_completion_tokens"])
 def test_sanitize_payload_rejects_token_limit_above_the_cap(field):
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(InvalidRequestError, match=field):
         sanitize_payload({field: MAX_TOKENS_LIMIT + 1})
-
-    assert exc_info.value.status_code == 400
-    assert field in exc_info.value.detail
 
 
 def test_sanitize_payload_rejects_more_than_max_completions():
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(InvalidRequestError, match="'n' must be"):
         sanitize_payload({"n": MAX_N + 1})
-
-    assert exc_info.value.status_code == 400
 
 
 def test_sanitize_payload_ignores_non_integer_caps():
@@ -83,26 +78,20 @@ def test_sanitize_embedding_payload_accepts_text_or_list_of_texts(texts):
 
 @pytest.mark.parametrize("texts", [None, [], [1, 2], ["ok", 3], {"a": 1}])
 def test_sanitize_embedding_payload_rejects_invalid_input(texts):
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(InvalidRequestError, match="'input' must be"):
         sanitize_embedding_payload({"input": texts})
-
-    assert exc_info.value.status_code == 400
 
 
 def test_sanitize_embedding_payload_rejects_too_many_texts():
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(InvalidRequestError, match="texts"):
         sanitize_embedding_payload({"input": ["a"] * (MAX_EMBEDDING_INPUTS + 1)})
-
-    assert exc_info.value.status_code == 400
 
 
 def test_sanitize_embedding_payload_rejects_too_many_characters():
     texts = ["a" * MAX_EMBEDDING_CHARS, "b"]
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(InvalidRequestError, match="characters"):
         sanitize_embedding_payload({"input": texts})
-
-    assert exc_info.value.status_code == 400
 
 
 @pytest.mark.parametrize("dimensions", [1, MAX_EMBEDDING_DIMENSIONS])
@@ -114,7 +103,5 @@ def test_sanitize_embedding_payload_accepts_dimensions_within_bounds(dimensions)
 
 @pytest.mark.parametrize("dimensions", [0, MAX_EMBEDDING_DIMENSIONS + 1, "256", 1.5])
 def test_sanitize_embedding_payload_rejects_dimensions_out_of_bounds(dimensions):
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(InvalidRequestError, match="'dimensions' must be"):
         sanitize_embedding_payload({"input": "oi", "dimensions": dimensions})
-
-    assert exc_info.value.status_code == 400

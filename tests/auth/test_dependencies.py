@@ -1,7 +1,7 @@
 import pytest
 from fastapi import HTTPException
 
-from app.main import require_active_registration_number
+from app.auth.dependencies import require_active_registration_number
 
 
 @pytest.mark.parametrize("authorization", [None, "", "Token 123", "Bearer", "Bearer   "])

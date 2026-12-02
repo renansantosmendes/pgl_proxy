@@ -4,12 +4,18 @@ from unittest.mock import AsyncMock
 import pytest
 from conftest import ACTIVE_REGISTRATION_NUMBER
 
-import app.main as app_main
+from app.limits import (
+    EMBEDDING_RATE_LIMIT_MAX_REQUESTS,
+    EMBEDDING_RATE_LIMIT_WINDOW_SECONDS,
+    RATE_LIMIT_MAX_REQUESTS,
+    RATE_LIMIT_WINDOW_SECONDS,
+)
+from app.services.openai_client import openai_client
 
 
 def make_embeddings(count: int = 1):
     """Stand-in for OpenAI's embeddings response, with the `.model_dump()`
-    interface `app.main` relies on."""
+    interface the embeddings route relies on."""
     payload = {
         "object": "list",
         "model": "text-embedding-3-small",
@@ -26,7 +32,7 @@ def make_embeddings(count: int = 1):
 def mock_openai_embeddings(monkeypatch):
     """Replace the OpenAI embeddings call with an AsyncMock, so no real call is made."""
     mock = AsyncMock(return_value=make_embeddings())
-    monkeypatch.setattr(app_main.openai_client.embeddings, "create", mock)
+    monkeypatch.setattr(openai_client.embeddings, "create", mock)
     return mock
 
 
@@ -139,8 +145,8 @@ def test_embeddings_use_their_own_rate_limit(
 
     mock_check_rate_limit.assert_awaited_once_with(
         ACTIVE_REGISTRATION_NUMBER,
-        app_main.EMBEDDING_RATE_LIMIT_MAX_REQUESTS,
-        app_main.EMBEDDING_RATE_LIMIT_WINDOW_SECONDS,
+        EMBEDDING_RATE_LIMIT_MAX_REQUESTS,
+        EMBEDDING_RATE_LIMIT_WINDOW_SECONDS,
         kind="embeddings",
     )
 
@@ -170,5 +176,5 @@ def test_chat_keeps_the_chat_rate_limit(
     )
 
     mock_check_rate_limit.assert_awaited_once_with(
-        ACTIVE_REGISTRATION_NUMBER, app_main.RATE_LIMIT_MAX_REQUESTS, app_main.RATE_LIMIT_WINDOW_SECONDS
+        ACTIVE_REGISTRATION_NUMBER, RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SECONDS
     )

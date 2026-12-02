@@ -155,7 +155,7 @@ def test_rate_limit_exceeded_returns_429(authenticated_client, mock_check_rate_l
 
 
 def test_oversized_body_returns_413(authenticated_client):
-    from app.main import MAX_REQUEST_BODY_BYTES
+    from app.limits import MAX_REQUEST_BODY_BYTES
 
     huge_content = "x" * (MAX_REQUEST_BODY_BYTES + 1)
 

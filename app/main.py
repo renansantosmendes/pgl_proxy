@@ -66,6 +66,7 @@ from app.api.embeddings import router as embeddings_router
 from app.api.error_handlers import register_error_handlers
 from app.api.health import router as health_router
 from app.db import close_pool
+from app.observability import configure_logging, log_requests
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +92,8 @@ async def lifespan(_app: FastAPI):
     await close_pool()
 
 
+configure_logging()
+
 app = FastAPI(
     title="PGL OpenAI Proxy",
     description=(
@@ -100,6 +103,7 @@ app = FastAPI(
     ),
     lifespan=lifespan,
 )
+app.middleware("http")(log_requests)
 register_error_handlers(app)
 app.include_router(chat_router)
 app.include_router(embeddings_router)

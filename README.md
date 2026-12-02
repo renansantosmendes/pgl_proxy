@@ -43,6 +43,7 @@ but not *credentials* — passwords and token issuance live in the separate
 app/
   main.py                  Assembly only: lifespan, FastAPI app, error handlers, routers
   errors.py                Domain errors (no HTTP): invalid request, auth, access, quota, size
+  observability.py         Structured JSON logs to stdout, and the request log middleware
   limits.py                Numeric caps on tokens, completions, body sizes and rate limits
   db.py                    Shared Neon connection pool (created and closed here)
   config.py                Environment-derived configuration
@@ -76,10 +77,12 @@ tests/
   test_validate_model.py Tests for the model allowlist and the obsolete-model warning
   test_chat_completions.py  Endpoint tests for POST /v1/chat/completions
   test_embeddings.py     Endpoint tests for POST /v1/embeddings
+  test_observability.py  Structured log events, LOG_LEVEL and the request log
   api/
     test_error_handlers.py Each domain error maps to its status code
   services/
     test_authentication.py Token extraction, decoding and roster check
+    test_completions.py    Success and failure events of OpenAI calls, with no prompt text
     test_quota.py          Quota limits, messages and enforcement
   policies/
     test_payloads.py       Field allowlists and cost checks
@@ -149,6 +152,44 @@ live in [`app/limits.py`](app/limits.py):
   (`pgl_proxy.rate_limits`, see [`app/repositories/rate_limits.py`](app/repositories/rate_limits.py)) — this works
   correctly even across multiple serverless instances, unlike an in-memory
   counter would.
+
+## Monitoring and logs
+
+The proxy writes one JSON object per event to stdout. Vercel keeps those
+lines in the function logs, so you can follow the proxy from the Vercel
+dashboard without any other tool. Langfuse still holds the traces of the
+OpenAI calls; these logs cover what Langfuse does not show, such as rejected
+requests and quota blocks.
+
+| Event | Level | Written when | Main fields |
+| --- | --- | --- | --- |
+| `request.completed` | INFO (ERROR for 5xx) | every request | `method`, `path`, `status_code`, `duration_ms` |
+| `request.rejected` | WARNING | a request is refused with a 4xx error | `error`, `status_code`, `method`, `path`, `detail` |
+| `auth.denied` | WARNING | the registration number is unknown or inactive | `registration_number`, `reason` |
+| `quota.exceeded` | WARNING | a student has used up the chat or embeddings budget | `registration_number`, `kind`, `max_requests`, `window_seconds` |
+| `model.obsolete` | WARNING | an allowed but obsolete model is requested | `model`, `recommended_models` |
+| `completion.succeeded` | INFO | an OpenAI call finishes, streamed or not | `kind`, `model`, `registration_number`, `stream`, `duration_ms`, `usage` |
+| `completion.failed` | ERROR | OpenAI rejects or fails a call | `kind`, `model`, `registration_number`, `error`, `status_code`, `duration_ms` |
+
+A quota block looks like this in the log:
+
+```json
+{"timestamp": "2026-12-01T10:00:00.000+00:00", "level": "WARNING", "event": "quota.exceeded", "registration_number": "20230001", "kind": "chat", "max_requests": 20, "window_seconds": 60}
+```
+
+To follow the proxy in Vercel, open the project, go to its logs (runtime
+logs), and search for the event name, for example `"event":"quota.exceeded"`
+or `"event":"completion.failed"`. Each line can be read as JSON, so the
+fields can be compared across requests.
+
+Set `LOG_LEVEL` in the Vercel project to `INFO` (the default), `WARNING` or
+`ERROR` to choose how much is written. The events are written at the level
+listed in the table, so `WARNING` keeps the rejections and blocks and drops
+the routine `request.completed` and `completion.succeeded` lines.
+
+What the logs never contain: API keys, bearer tokens, the query string of a
+request, prompts, or completion text. The registration number is written,
+because it is the identifier the proxy already uses for Langfuse.
 
 ## Student enrollment (Neon)
 
@@ -272,6 +313,9 @@ signs real ones. It covers:
 - The repositories, with a fake pool: roster lookup and the fixed-window
   counter (new window, increment, limit reached, unknown kind).
 - The error handler: every domain error becomes the right HTTP status.
+- The structured logs: event names and fields, `LOG_LEVEL`, one handler
+  installed once, and the request log without the query string. The tests
+  also check that tokens, query values and prompt text never reach the logs.
 - `/v1/chat/completions` and `/v1/embeddings` end to end: missing auth,
   missing or disallowed models, quotas, body limits, successful completions,
   streaming (SSE), and upstream error propagation.
@@ -311,6 +355,8 @@ before deploying:
 - `JWT_SECRET_KEY` — must be the exact same value configured on
   `pgl_auth_server`, since that's the service that actually signs the
   tokens this proxy verifies.
+- `LOG_LEVEL` (optional) — `INFO` by default. See
+  [Monitoring and logs](#monitoring-and-logs).
 
 > **Streaming caveat:** Vercel serverless functions have an execution time
 > limit (10s on the free plan, longer on paid plans). If streamed OpenAI
@@ -341,6 +387,9 @@ only call the layers below it:
 | Service | `app/services/` | Authentication, quotas and OpenAI calls | Policies, repositories, domain errors |
 | Policy | `app/policies/` | Allowlists and payload checks, as pure functions | Domain errors only |
 | Repository | `app/repositories/` | SQL queries on the Neon tables | `app/db.py` (the pool) |
+
+The logs in `app/observability.py` are the one cross-cutting concern: every
+layer may write an event, and none of them depends on the logs to work.
 
 Services and policies raise domain errors from `app/errors.py`, and never an
 HTTP exception. The only mapping from errors to status codes is

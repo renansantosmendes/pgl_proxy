@@ -41,7 +41,23 @@ but not *credentials* — passwords and token issuance live in the separate
 
 ```
 app/
-  main.py             FastAPI application (the proxy itself)
+  main.py              Application assembly: lifespan, FastAPI app, router registration
+  api/
+    chat.py            POST /v1/chat/completions
+    embeddings.py      POST /v1/embeddings
+    health.py          GET /health
+    request_body.py    Size-limited JSON body reader shared by the POST routes
+  auth/
+    dependencies.py    Bearer JWT check and active-enrollment check (require_active_registration_number)
+  rate_limit/
+    service.py         Per-student chat and embeddings quotas (FastAPI dependencies)
+  policies/
+    models.py          Model allowlists and the obsolete-model warning (validate_model)
+    payloads.py        Field allowlists and cost checks for chat and embeddings bodies
+  services/
+    openai_client.py   Single Langfuse-instrumented OpenAI client
+    streaming.py       Server-sent events relay for streaming chat completions
+  limits.py            Numeric caps on tokens, completions, body sizes and rate limits
   db.py                Neon connection pool + registration-number/rate-limit lookups
   config.py            Environment-derived configuration
 db/
@@ -53,10 +69,15 @@ scripts/
 tests/
   conftest.py        Shared fixtures (test client, mocked OpenAI/Neon calls)
   test_health.py      Tests for GET /health
-  test_auth.py         Tests for the JWT authentication dependency
   test_validate_model.py    Tests for the model allowlist and the obsolete-model warning
   test_chat_completions.py  Tests for POST /v1/chat/completions
   test_embeddings.py   Tests for POST /v1/embeddings
+  auth/
+    test_dependencies.py  Tests for the JWT authentication dependency
+  policies/
+    test_payloads.py   Tests for the chat and embeddings field allowlists and cost checks
+  rate_limit/
+    test_service.py    Tests for the chat and embeddings quota dependencies
 .github/workflows/
   ci.yml              GitHub Actions pipeline: structure, lint, tests with coverage, security
 .pylintrc             Lint configuration (app and scripts strict, tests with relaxed idioms)
@@ -91,7 +112,7 @@ Simple liveness check. Returns `{"status": "ok"}`.
 ## Allowed models
 
 The set of models students may request is defined in `ALLOWED_MODELS` in
-[`app/main.py`](app/main.py). Requests for any other model are rejected
+[`app/policies/models.py`](app/policies/models.py). Requests for any other model are rejected
 before they reach OpenAI, keeping costs predictable.
 
 Two models are recommended: `gpt-5.6-luna` and `gpt-6-luna` (`RECOMMENDED_MODELS`). The other
@@ -100,8 +121,10 @@ The proxy does not block them, so students are not interrupted.
 
 ## Abuse protection
 
-Beyond the model allowlist, [`app/main.py`](app/main.py) applies a few more
-guardrails before forwarding a request to OpenAI:
+Beyond the model allowlist, the proxy applies a few more guardrails before
+forwarding a request to OpenAI. The field allowlists and cost checks live in
+[`app/policies/payloads.py`](app/policies/payloads.py), and the numeric caps
+live in [`app/limits.py`](app/limits.py):
 
 - **Payload allowlist** (`ALLOWED_PAYLOAD_FIELDS`): only known OpenAI chat
   completion fields are forwarded — anything else in the request body is
@@ -290,4 +313,16 @@ flowchart LR
     repo --> d2["examples/"]
     repo --> d3["scripts/"]
     repo --> d4["tests/"]
+```
+
+Each request goes through the same layers, in this order:
+
+```mermaid
+flowchart LR
+    student["Student client"] --> routes["api/ routes"]
+    routes --> auth["auth: bearer JWT and active enrollment"]
+    auth --> quota["rate_limit: per-student quota"]
+    quota --> policies["policies: model and payload checks"]
+    policies --> client["services: Langfuse OpenAI client"]
+    client --> openai["OpenAI API"]
 ```

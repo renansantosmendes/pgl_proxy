@@ -1,6 +1,10 @@
-# PGL LLM Proxy
-
 ![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-in_use-009688?logo=fastapi&logoColor=white) ![uvicorn](https://img.shields.io/badge/uvicorn-in_use-499848) ![OpenAI](https://img.shields.io/badge/OpenAI-in_use-412991?logo=openai&logoColor=white) ![Anthropic](https://img.shields.io/badge/Anthropic-in_use-D97757) ![Langfuse](https://img.shields.io/badge/Langfuse-in_use-000000) ![pytest](https://img.shields.io/badge/pytest-in_use-0A9EDC?logo=pytest&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-deploy-000000?logo=vercel&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-2088FF?logo=githubactions&logoColor=white)
+
+<p align="center">
+  <img src="docs/images/pgl-proxy-logo.png" alt="pgl-proxy logo: gateway for AI models, with chat, embeddings and messages" width="520">
+</p>
+
+# PGL LLM Proxy
 
 A gateway between the AI clients students use (LangChain, the OpenAI SDK, the
 Anthropic SDK) and the LLM providers behind them. Students point their clients at

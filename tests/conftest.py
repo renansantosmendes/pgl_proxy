@@ -13,9 +13,11 @@ from fastapi.testclient import TestClient
 # Environment variables must exist before `app.main` is imported, since the
 # module reads OPENAI_API_KEY at import time (os.environ["OPENAI_API_KEY"]).
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-dummy-key")
+os.environ.setdefault("ANTHROPIC_API_KEY", "sk-ant-test-dummy-key")
 os.environ.setdefault("LANGFUSE_PUBLIC_KEY", "pk-lf-test")
 os.environ.setdefault("LANGFUSE_SECRET_KEY", "sk-lf-test")
 os.environ.setdefault("LANGFUSE_HOST", "https://cloud.langfuse.com")
+os.environ.setdefault("LANGFUSE_TRACING_ENABLED", "false")
 os.environ.setdefault(
     "NEON_DATABASE_URL", "postgresql://user:pass@localhost/dummy"
 )
@@ -26,11 +28,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import main as app_main  # noqa: E402
 from app.repositories import rate_limits as rate_limits_repository  # noqa: E402
 from app.repositories import students as students_repository  # noqa: E402
+from app.services.anthropic_client import anthropic_client  # noqa: E402
 from app.services.openai_client import openai_client  # noqa: E402
 
 #: A registration number used by tests that need a valid, active student
 #: without touching the real Neon database.
 ACTIVE_REGISTRATION_NUMBER = "20230001"
+
+
+def make_messages_body(**overrides) -> dict:
+    """Build a valid Messages API request body, with optional field overrides.
+
+    Parameters
+    ----------
+    **overrides : object
+        Fields to set or replace in the default body.
+
+    Returns
+    -------
+    dict
+        A Messages request body for the Haiku 5.5 model.
+    """
+    body = {
+        "model": "claude-haiku-5-5",
+        "max_tokens": 64,
+        "messages": [{"role": "user", "content": "oi"}],
+    }
+    body.update(overrides)
+    return body
 
 
 def make_token(registration_number: str = ACTIVE_REGISTRATION_NUMBER, expires_in: int = 3600) -> str:
@@ -92,6 +117,28 @@ def mock_openai_create(monkeypatch):
     """
     mock = AsyncMock()
     monkeypatch.setattr(openai_client.chat.completions, "create", mock)
+    return mock
+
+
+@pytest.fixture
+def mock_anthropic_create(monkeypatch):
+    """Replace the Anthropic Messages call with an AsyncMock.
+
+    Tests configure `mock.return_value` or `mock.side_effect` to control
+    what the "Anthropic API" hands back, without ever making a real call.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Used to replace the messages method of the shared client.
+
+    Returns
+    -------
+    AsyncMock
+        The mock that stands in for the Messages call.
+    """
+    mock = AsyncMock()
+    monkeypatch.setattr(anthropic_client.messages, "create", mock)
     return mock
 
 

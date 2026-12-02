@@ -1,4 +1,4 @@
-"""Field allowlists and size checks for the request bodies sent to OpenAI."""
+"""Field allowlists and size checks for the request bodies sent to the providers."""
 
 from app.errors import InvalidRequestError
 from app.limits import (
@@ -29,6 +29,23 @@ ALLOWED_PAYLOAD_FIELDS: set[str] = {
     "user",
     "seed",
     "response_format",
+    "tools",
+    "tool_choice",
+}
+
+#: The only Messages API fields the proxy will forward. The student's own
+#: `metadata` is dropped: the proxy sets `metadata.user_id` itself, so the
+#: Anthropic usage reports carry the registration number.
+ALLOWED_MESSAGES_FIELDS: set[str] = {
+    "model",
+    "messages",
+    "max_tokens",
+    "system",
+    "stream",
+    "temperature",
+    "top_p",
+    "top_k",
+    "stop_sequences",
     "tools",
     "tool_choice",
 }
@@ -77,6 +94,52 @@ def sanitize_payload(payload: dict) -> dict:
     n = sanitized.get("n")
     if isinstance(n, int) and n > MAX_N:
         raise InvalidRequestError(f"'n' must be <= {MAX_N}")
+
+    return sanitized
+
+
+def sanitize_messages_payload(payload: dict) -> dict:
+    """Drop unknown fields and enforce the limits of a Messages request.
+
+    Parameters
+    ----------
+    payload : dict
+        The student's parsed JSON request body.
+
+    Returns
+    -------
+    dict
+        Only the keys in ALLOWED_MESSAGES_FIELDS, ready to forward to the
+        Anthropic SDK.
+
+    Raises
+    ------
+    InvalidRequestError
+        If `max_tokens` is missing, is not an integer from 1 to
+        MAX_TOKENS_LIMIT, or if `messages` is not a non-empty list.
+
+    Example
+    -------
+    >>> sanitize_messages_payload(
+    ...     {"model": "claude-haiku-5-5", "max_tokens": 64, "messages": [], "x": 1}
+    ... )
+    Traceback (most recent call last):
+    ...
+    app.errors.InvalidRequestError: Field 'messages' must be a non-empty list
+    """
+    sanitized = {k: v for k, v in payload.items() if k in ALLOWED_MESSAGES_FIELDS}
+
+    max_tokens = sanitized.get("max_tokens")
+    if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or not (
+        1 <= max_tokens <= MAX_TOKENS_LIMIT
+    ):
+        raise InvalidRequestError(
+            f"Field 'max_tokens' is required and must be an integer from 1 to {MAX_TOKENS_LIMIT}"
+        )
+
+    messages = sanitized.get("messages")
+    if not isinstance(messages, list) or not messages:
+        raise InvalidRequestError("Field 'messages' must be a non-empty list")
 
     return sanitized
 

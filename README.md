@@ -3,9 +3,16 @@
 ![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-in_use-009688?logo=fastapi&logoColor=white) ![uvicorn](https://img.shields.io/badge/uvicorn-in_use-499848) ![OpenAI](https://img.shields.io/badge/OpenAI-in_use-412991?logo=openai&logoColor=white) ![Langfuse](https://img.shields.io/badge/Langfuse-in_use-000000) ![pytest](https://img.shields.io/badge/pytest-in_use-0A9EDC?logo=pytest&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-deploy-000000?logo=vercel&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-2088FF?logo=githubactions&logoColor=white)
 
 A lightweight FastAPI reverse proxy that sits between students' LangChain
-clients and the OpenAI API, so the real OpenAI API key is never exposed to
-students. Every request is traced in [Langfuse](https://langfuse.com) for
+clients and the OpenAI and Anthropic APIs, so the real provider keys are never
+exposed to students. Every request is traced in [Langfuse](https://langfuse.com) for
 monitoring (cost, latency, prompts, completions, errors).
+
+The proxy serves two protocols:
+
+- `POST /v1/chat/completions` and `POST /v1/embeddings`: the OpenAI protocol,
+  for `ChatOpenAI` and `OpenAIEmbeddings`.
+- `POST /v1/messages`: the native Anthropic Messages protocol, for
+  `ChatAnthropic`, with the Claude Haiku 5.5 model (`claude-haiku-5-5`).
 
 ## How it works
 
@@ -18,7 +25,8 @@ monitoring (cost, latency, prompts, completions, errors).
 2. Students configure LangChain's `ChatOpenAI` (or the raw OpenAI SDK) to
    point at this proxy (`base_url="http://your-server:8000/v1"`), setting
    that JWT as the `api_key`. The SDK sends it as an
-   `Authorization: Bearer <token>` header.
+   `Authorization: Bearer <token>` header. `ChatAnthropic` sends the same
+   token in the `x-api-key` header, and the proxy accepts either one.
 3. This server verifies the token's signature and expiry (`JWT_SECRET_KEY`,
    shared with `pgl_auth_server`), re-checks the registration number is still active
    in Neon (defense in depth against a mid-window deactivation, since the
@@ -26,8 +34,8 @@ monitoring (cost, latency, prompts, completions, errors).
    model against an allowlist, then uses the **real** OpenAI API key (read
    from an environment variable) to call OpenAI via the
    Langfuse-instrumented OpenAI SDK client.
-4. The real OpenAI key lives only on the server and is never sent to, or
-   seen by, student code.
+4. The real OpenAI and Anthropic keys live only on the server and are never
+   sent to, or seen by, student code.
 5. Every call is automatically traced in Langfuse: prompts, completions,
    token usage, latency, and errors — each trace tagged with the student's
    registration number as `user_id` (via `langfuse.propagate_attributes`), so you can
@@ -53,15 +61,18 @@ app/
     request_body.py        Size-limited JSON body reader
     chat.py                POST /v1/chat/completions
     embeddings.py          POST /v1/embeddings
+    messages.py            POST /v1/messages (Anthropic Messages protocol)
     health.py              GET /health
   services/                Business logic: no HTTP, no SQL
     authentication.py      Bearer JWT verification and active-enrollment check
     quota.py               Per-student chat and embeddings budgets
     completions.py         OpenAI calls (plain, streamed and embeddings), traced in Langfuse
+    messages.py            Anthropic Messages calls (plain and streamed), traced as Langfuse generations
     openai_client.py       Single Langfuse-instrumented OpenAI client
+    anthropic_client.py    Single Anthropic SDK client
   policies/                Pure rules: no I/O
-    models.py              Model allowlists and the obsolete-model warning
-    payloads.py            Field allowlists and cost checks for chat and embeddings bodies
+    models.py              Model allowlists (OpenAI, embeddings and Claude) and the obsolete-model warning
+    payloads.py            Field allowlists and cost checks for chat, embeddings and Messages bodies
   repositories/            Data access: SQL only, no business rules
     students.py            Roster lookup in pgl_proxy.students
     rate_limits.py         Fixed-window counters in pgl_proxy.rate_limits and embedding_rate_limits
@@ -77,15 +88,18 @@ tests/
   test_validate_model.py Tests for the model allowlist and the obsolete-model warning
   test_chat_completions.py  Endpoint tests for POST /v1/chat/completions
   test_embeddings.py     Endpoint tests for POST /v1/embeddings
+  test_messages.py       Endpoint tests for POST /v1/messages (x-api-key, streaming, quota)
   test_observability.py  Structured log events, LOG_LEVEL and the request log
   api/
     test_error_handlers.py Each domain error maps to its status code
   services/
     test_authentication.py Token extraction, decoding and roster check
     test_completions.py    Success and failure events of OpenAI calls, with no prompt text
+    test_message_helpers.py Usage mapping and stream event collection for Messages
     test_quota.py          Quota limits, messages and enforcement
   policies/
     test_payloads.py       Field allowlists and cost checks
+    test_messages_payload.py Messages field allowlist, max_tokens and messages checks
   repositories/
     test_students.py       Roster lookup with a fake pool
     test_rate_limits.py    Fixed-window logic with a fake connection
@@ -116,6 +130,37 @@ the same JSON body as OpenAI (`model`, `messages`, `stream`, etc.).
 - Returns the chat completion JSON for regular requests, or relays a
   server-sent events stream when `"stream": true` is set.
 
+### `POST /v1/messages`
+
+Mirrors Anthropic's `POST /v1/messages`, so LangChain's `ChatAnthropic` can
+talk to the proxy by changing only `base_url` and `api_key`. The student's JWT
+is sent in the `x-api-key` header, which is where the Anthropic SDK puts the key.
+
+```python
+from langchain_anthropic import ChatAnthropic
+
+llm = ChatAnthropic(
+    model="claude-haiku-5-5",
+    base_url="https://pgl-proxy.vercel.app",  # or your self-hosted URL, without /v1
+    api_key=token,                           # the student's pgl_auth JWT
+    max_tokens=512,
+)
+llm.invoke("Explique o que é um proxy reverso.")
+```
+
+- The body follows Anthropic's Messages schema, and `max_tokens` is required.
+  It must be between 1 and 2048.
+- Only the Claude model in the allowlist is accepted (see below). Any other
+  model returns `403`.
+- The proxy sets `metadata.user_id` to the student's registration number and
+  ignores any `metadata` the student sends.
+- Returns `401`, `403`, `429` and `413` in the same cases as the other endpoints.
+  `400` is returned when `max_tokens` or `messages` is missing or invalid.
+- Returns the Messages JSON for regular requests. With `"stream": true` (sent
+  when you call `llm.stream()` in `ChatAnthropic`), it relays Anthropic's
+  server-sent events unchanged, with an `event:` line and a `data:` line for each event.
+- The request uses the same per-student chat quota as `/v1/chat/completions`.
+
 ### `GET /health`
 
 Simple liveness check. Returns `{"status": "ok"}`.
@@ -126,7 +171,11 @@ The set of models students may request is defined in `ALLOWED_MODELS` in
 [`app/policies/models.py`](app/policies/models.py). Requests for any other model are rejected
 before they reach OpenAI, keeping costs predictable.
 
-Two models are recommended: `gpt-5.6-luna` and `gpt-6-luna` (`RECOMMENDED_MODELS`). The other
+Claude models are allowed on `/v1/messages` only, through `ALLOWED_ANTHROPIC_MODELS`.
+The enabled model is `claude-haiku-5-5`. Embeddings have their own allowlist,
+`ALLOWED_EMBEDDING_MODELS`.
+
+Two OpenAI models are recommended: `gpt-5.6-luna` and `gpt-6-luna` (`RECOMMENDED_MODELS`). The other
 allowed models still work, but each request for one logs a warning that the model is obsolete.
 The proxy does not block them, so students are not interrupted.
 
@@ -168,8 +217,8 @@ requests and quota blocks.
 | `auth.denied` | WARNING | the registration number is unknown or inactive | `registration_number`, `reason` |
 | `quota.exceeded` | WARNING | a student has used up the chat or embeddings budget | `registration_number`, `kind`, `max_requests`, `window_seconds` |
 | `model.obsolete` | WARNING | an allowed but obsolete model is requested | `model`, `recommended_models` |
-| `completion.succeeded` | INFO | an OpenAI call finishes, streamed or not | `kind`, `model`, `registration_number`, `stream`, `duration_ms`, `usage` |
-| `completion.failed` | ERROR | OpenAI rejects or fails a call | `kind`, `model`, `registration_number`, `error`, `status_code`, `duration_ms` |
+| `completion.succeeded` | INFO | a provider call finishes, streamed or not | `kind` (`chat`, `embeddings` or `messages`), `model`, `registration_number`, `stream`, `duration_ms`, `usage` |
+| `completion.failed` | ERROR | a provider rejects or fails a call | `kind`, `model`, `registration_number`, `error`, `status_code`, `duration_ms` |
 
 A quota block looks like this in the log:
 
@@ -263,6 +312,7 @@ proxy with one). This repo owns that table; it does not store credentials.
 pip install -r requirements.txt
 
 export OPENAI_API_KEY="sk-..."
+export ANTHROPIC_API_KEY="sk-ant-..."
 export LANGFUSE_PUBLIC_KEY="pk-lf-..."
 export LANGFUSE_SECRET_KEY="sk-lf-..."
 export LANGFUSE_HOST="https://cloud.langfuse.com"  # or your self-hosted URL
@@ -309,7 +359,10 @@ signs real ones. It covers:
 - The quota service (`enforce_quota`): limits, messages, and the 429 when
   the budget is used up.
 - The model allowlist (`validate_model`) and the payload checks
-  (`sanitize_payload`, `sanitize_embedding_payload`).
+  (`sanitize_payload`, `sanitize_embedding_payload`, `sanitize_messages_payload`).
+- The Messages endpoint (`/v1/messages`): the `x-api-key` header, streaming
+  events in Anthropic's format, the `user_id` sent to Anthropic, and the
+  quota and error cases.
 - The repositories, with a fake pool: roster lookup and the fixed-window
   counter (new window, increment, limit reached, unknown kind).
 - The error handler: every domain error becomes the right HTTP status.
@@ -348,6 +401,8 @@ Set the following environment variables in the Vercel project settings
 before deploying:
 
 - `OPENAI_API_KEY`
+- `ANTHROPIC_API_KEY` — the Anthropic key used for the Claude models. The
+  proxy does not start without it, like the OpenAI key.
 - `LANGFUSE_PUBLIC_KEY`
 - `LANGFUSE_SECRET_KEY`
 - `LANGFUSE_HOST`

@@ -33,6 +33,13 @@ ALLOWED_EMBEDDING_MODELS: set[str] = {
     "text-embedding-3-small",
 }
 
+#: Claude models students may request through the Messages endpoint. Only
+#: the Haiku 5.5 model is enabled for the course.
+ALLOWED_ANTHROPIC_MODELS: set[str] = {
+    "claude-haiku-5-5",
+}
+
+
 def validate_model(
     model_name: Optional[str], allowed_models: Optional[set[str]] = None
 ) -> None:

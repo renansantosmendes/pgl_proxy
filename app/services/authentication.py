@@ -112,6 +112,33 @@ async def authenticate_bearer_token(authorization: Optional[str]) -> str:
         If the registration number is unknown or inactive.
     """
     token = extract_bearer_token(authorization)
+    return await authenticate_token(token)
+
+
+async def authenticate_token(token: str) -> str:
+    """Resolve the student behind a raw JWT and check the roster.
+
+    Used for both ways of sending the token: the ``Authorization: Bearer``
+    header (OpenAI SDK clients) and the ``x-api-key`` header (Anthropic SDK
+    clients, such as LangChain's ``ChatAnthropic``).
+
+    Parameters
+    ----------
+    token : str
+        The JWT issued by pgl_auth_server, without any prefix.
+
+    Returns
+    -------
+    str
+        The validated registration number.
+
+    Raises
+    ------
+    AuthenticationError
+        If the token is malformed, invalid or expired.
+    AccessDeniedError
+        If the registration number is unknown or inactive.
+    """
     registration_number = decode_registration_number(token)
 
     if not await students.is_enrollment_active(registration_number):

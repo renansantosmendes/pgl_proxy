@@ -8,23 +8,24 @@ import asyncpg
 
 from app.config import NEON_DATABASE_URL
 
-_pool: Optional[asyncpg.Pool] = None
+_POOL_STATE: dict[str, Optional[asyncpg.Pool]] = {"pool": None}
 
 
 async def get_pool() -> asyncpg.Pool:
     """Return the shared connection pool, creating it on first use."""
-    global _pool
-    if _pool is None:
-        _pool = await asyncpg.create_pool(NEON_DATABASE_URL, min_size=1, max_size=5)
-    return _pool
+    if _POOL_STATE["pool"] is None:
+        _POOL_STATE["pool"] = await asyncpg.create_pool(
+            NEON_DATABASE_URL, min_size=1, max_size=5
+        )
+    return _POOL_STATE["pool"]
 
 
 async def close_pool() -> None:
     """Close the shared connection pool, if one was created."""
-    global _pool
-    if _pool is not None:
-        await _pool.close()
-        _pool = None
+    pool = _POOL_STATE["pool"]
+    if pool is not None:
+        await pool.close()
+        _POOL_STATE["pool"] = None
 
 
 async def is_enrollment_active(registration_number: str) -> bool:

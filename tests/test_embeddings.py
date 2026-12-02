@@ -2,9 +2,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from conftest import ACTIVE_REGISTRATION_NUMBER
 
 import app.main as app_main
-from conftest import ACTIVE_REGISTRATION_NUMBER
 
 
 def make_embeddings(count: int = 1):
@@ -161,8 +161,6 @@ def test_exhausted_embeddings_quota_returns_429_without_calling_openai(
 def test_chat_keeps_the_chat_rate_limit(
     authenticated_client, mock_check_rate_limit, mock_openai_create
 ):
-    from conftest import ACTIVE_REGISTRATION_NUMBER as REG
-
     mock_openai_create.return_value = SimpleNamespace(
         model_dump=lambda: {"id": "x", "object": "chat.completion", "choices": []}
     )
@@ -172,5 +170,5 @@ def test_chat_keeps_the_chat_rate_limit(
     )
 
     mock_check_rate_limit.assert_awaited_once_with(
-        REG, app_main.RATE_LIMIT_MAX_REQUESTS, app_main.RATE_LIMIT_WINDOW_SECONDS
+        ACTIVE_REGISTRATION_NUMBER, app_main.RATE_LIMIT_MAX_REQUESTS, app_main.RATE_LIMIT_WINDOW_SECONDS
     )

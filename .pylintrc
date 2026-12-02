@@ -1,0 +1,16 @@
+[MAIN]
+init-hook='import sys; sys.path.append(".")'
+ignore=__pycache__,.venv
+
+[MESSAGES CONTROL]
+disable=
+    not-context-manager,
+    too-few-public-methods,
+    unused-argument
+
+[FORMAT]
+max-line-length=100
+
+[DESIGN]
+max-args=8
+max-attributes=8

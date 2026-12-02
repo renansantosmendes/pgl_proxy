@@ -230,7 +230,8 @@ __marimo__/
 *.sqlite-shm
 
 # Local database directories
-db/
+db/*
+!db/schema.sql
 database/
 
 # Claude Code local settings

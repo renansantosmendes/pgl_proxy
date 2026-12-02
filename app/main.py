@@ -1,20 +1,28 @@
 """
-proxy_openai.py
+PGL LLM Proxy.
 
-A FastAPI reverse proxy that sits between students' LangChain clients and the
-OpenAI API, so the real OpenAI API key is never exposed to students. All
-requests are also traced in Langfuse for monitoring (cost, latency, prompts,
-completions, errors).
+A FastAPI gateway that sits between students' AI clients (LangChain, the OpenAI
+SDK, the Anthropic SDK) and the LLM providers behind them. The provider keys
+live only on this server, so they are never exposed to students. Every provider
+call is traced in Langfuse for monitoring (cost, latency, prompts, completions,
+errors).
+
+Endpoints
+---------
+- ``POST /v1/chat/completions`` and ``POST /v1/embeddings``: the OpenAI protocol.
+- ``POST /v1/messages``: the Anthropic Messages protocol.
+- ``GET /health``: liveness check.
 
 How it works
 ------------
-1. Students configure LangChain's ``ChatOpenAI`` to point at this proxy
-   (``base_url="http://your-server:8000/v1"``). The ``api_key`` field can be
-   any placeholder string, since it is never forwarded to OpenAI.
-2. This server validates the requested model against an allowlist, then uses
-   the REAL OpenAI API key (read from an environment variable) to call
-   OpenAI via the Langfuse-instrumented OpenAI SDK client.
-3. The real key lives only on this server and is never sent to, or seen by,
+1. Students configure their client to point at this proxy and use their
+   pgl_auth token as the API key. The OpenAI SDK sends the token in an
+   ``Authorization: Bearer`` header, and the Anthropic SDK sends it in
+   ``x-api-key``.
+2. This server validates the requested model against the allowlist of its
+   provider, then uses the REAL provider key (read from an environment
+   variable) to call the provider.
+3. The real keys live only on this server and are never sent to, or seen by,
    student code.
 4. Every call is automatically traced in Langfuse: prompts, completions,
    token usage, latency, and errors. Each trace is tagged with the
@@ -48,9 +56,10 @@ Running locally
 ----------------
     pip install -r requirements.txt
     export OPENAI_API_KEY="sk-..."
+    export ANTHROPIC_API_KEY="sk-ant-..."
     export LANGFUSE_PUBLIC_KEY="pk-lf-..."
     export LANGFUSE_SECRET_KEY="sk-lf-..."
-    export LANGFUSE_HOST="https://cloud.langfuse.com"  # or your self-hosted URL
+    export LANGFUSE_BASE_URL="https://cloud.langfuse.com"  # or your self-hosted URL
     export NEON_DATABASE_URL="postgresql://..."
     export JWT_SECRET_KEY="..."  # must match pgl_auth_server's JWT_SECRET_KEY
     python -m scripts.init_db  # once, to create the schema/table
@@ -96,11 +105,12 @@ async def lifespan(_app: FastAPI):
 configure_logging()
 
 app = FastAPI(
-    title="PGL OpenAI Proxy",
+    title="PGL LLM Proxy",
     description=(
-        "OpenAI-compatible proxy that restricts which models students can "
-        "use, forwards requests to OpenAI using a key that is never exposed "
-        "to student code, and traces every call in Langfuse for monitoring."
+        "Gateway to LLM providers (OpenAI and Anthropic). It restricts which "
+        "models students can use, enforces enrollment and per-student quotas, "
+        "forwards requests with provider keys that are never exposed to student "
+        "code, and traces every call in Langfuse for monitoring."
     ),
     lifespan=lifespan,
 )

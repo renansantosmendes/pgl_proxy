@@ -1,254 +1,185 @@
-# PGL OpenAI Proxy
+# PGL LLM Proxy
 
-![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-in_use-009688?logo=fastapi&logoColor=white) ![uvicorn](https://img.shields.io/badge/uvicorn-in_use-499848) ![OpenAI](https://img.shields.io/badge/OpenAI-in_use-412991?logo=openai&logoColor=white) ![Langfuse](https://img.shields.io/badge/Langfuse-in_use-000000) ![pytest](https://img.shields.io/badge/pytest-in_use-0A9EDC?logo=pytest&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-deploy-000000?logo=vercel&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-2088FF?logo=githubactions&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-in_use-009688?logo=fastapi&logoColor=white) ![uvicorn](https://img.shields.io/badge/uvicorn-in_use-499848) ![OpenAI](https://img.shields.io/badge/OpenAI-in_use-412991?logo=openai&logoColor=white) ![Anthropic](https://img.shields.io/badge/Anthropic-in_use-D97757) ![Langfuse](https://img.shields.io/badge/Langfuse-in_use-000000) ![pytest](https://img.shields.io/badge/pytest-in_use-0A9EDC?logo=pytest&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-deploy-000000?logo=vercel&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-2088FF?logo=githubactions&logoColor=white)
 
-A lightweight FastAPI reverse proxy that sits between students' LangChain
-clients and the OpenAI and Anthropic APIs, so the real provider keys are never
-exposed to students. Every request is traced in [Langfuse](https://langfuse.com) for
-monitoring (cost, latency, prompts, completions, errors).
+A gateway between the AI clients students use (LangChain, the OpenAI SDK, the
+Anthropic SDK) and the LLM providers behind them. Students point their clients at
+the proxy and use their own token. The proxy holds the provider keys, decides which
+students and which models are allowed, limits how much each student can spend, and
+records every call.
 
-The proxy serves two protocols:
+It is generic by design. Today it speaks two protocols and two providers. New
+providers and endpoints are added in the same layers, as described in
+[Adding a provider or an endpoint](#adding-a-provider-or-an-endpoint).
 
-- `POST /v1/chat/completions` and `POST /v1/embeddings`: the OpenAI protocol,
-  for `ChatOpenAI` and `OpenAIEmbeddings`.
-- `POST /v1/messages`: the native Anthropic Messages protocol, for
-  `ChatAnthropic`, with the Claude Haiku 5.5 model (`claude-haiku-5-5`).
+## What the proxy provides
 
-## How it works
+| Concern | How it is handled |
+| --- | --- |
+| Provider keys | Live only on the server, in environment variables. Students never receive them. |
+| Identity | A short-lived JWT issued by [`pgl_auth_server`](https://pgl-auth-server.vercel.app), checked on every request. |
+| Enrollment | The registration number must be active in the roster (`pgl_proxy.students`), checked on every request. |
+| Model governance | Allowlists per provider and per protocol. Models that are obsolete still work, but are logged. |
+| Cost control | Caps on output tokens, completions, body size and embedding batches, plus a per-student quota. |
+| Observability | Every provider call is traced in [Langfuse](https://langfuse.com), and every decision is written as a JSON log event for Vercel. |
 
-1. Students obtain a short-lived JWT from
-   [`pgl_auth_server`](https://pgl-auth-server.vercel.app) — typically via
-   the `pgl_auth` PyPI package (`PGLAuthClient().login(registration_number, senha)`),
-   which itself verifies registration_number/senha (bcrypt, `pgl_auth.students`) and
-   confirms the registration number is enrolled/active in `pgl_proxy.students`. This
-   proxy is never told the student's password.
-2. Students configure LangChain's `ChatOpenAI` (or the raw OpenAI SDK) to
-   point at this proxy (`base_url="http://your-server:8000/v1"`), setting
-   that JWT as the `api_key`. The SDK sends it as an
-   `Authorization: Bearer <token>` header. `ChatAnthropic` sends the same
-   token in the `x-api-key` header, and the proxy accepts either one.
-3. This server verifies the token's signature and expiry (`JWT_SECRET_KEY`,
-   shared with `pgl_auth_server`), re-checks the registration number is still active
-   in Neon (defense in depth against a mid-window deactivation, since the
-   token itself stays valid for its whole 4h TTL), validates the requested
-   model against an allowlist, then uses the **real** OpenAI API key (read
-   from an environment variable) to call OpenAI via the
-   Langfuse-instrumented OpenAI SDK client.
-4. The real OpenAI and Anthropic keys live only on the server and are never
-   sent to, or seen by, student code.
-5. Every call is automatically traced in Langfuse: prompts, completions,
-   token usage, latency, and errors — each trace tagged with the student's
-   registration number as `user_id` (via `langfuse.propagate_attributes`), so you can
-   filter/group usage per student in the Langfuse dashboard.
+## Supported endpoints and providers
 
-This repo owns *enrollment* (who's taking the course and currently active)
-but not *credentials* — passwords and token issuance live in the separate
-`pgl_auth` (client library) / `pgl_auth_server` (token-issuing API) repos.
+| Endpoint | Protocol | Provider | Client it serves | Token header |
+| --- | --- | --- | --- | --- |
+| `POST /v1/chat/completions` | OpenAI Chat Completions | OpenAI | `ChatOpenAI`, OpenAI SDK | `Authorization: Bearer` |
+| `POST /v1/embeddings` | OpenAI Embeddings | OpenAI | `OpenAIEmbeddings`, OpenAI SDK | `Authorization: Bearer` |
+| `POST /v1/messages` | Anthropic Messages | Anthropic | `ChatAnthropic`, Anthropic SDK | `x-api-key` (or `Authorization: Bearer`) |
+| `GET /health` | none | none | liveness check | none |
 
-## Project structure
+The models each provider may serve are defined in
+[`app/policies/models.py`](app/policies/models.py), which is the source of truth:
 
-```
-app/
-  main.py                  Assembly only: lifespan, FastAPI app, error handlers, routers
-  errors.py                Domain errors (no HTTP): invalid request, auth, access, quota, size
-  observability.py         Structured JSON logs to stdout, and the request log middleware
-  limits.py                Numeric caps on tokens, completions, body sizes and rate limits
-  db.py                    Shared Neon connection pool (created and closed here)
-  config.py                Environment-derived configuration
-  api/                     Controllers: HTTP only
-    dependencies.py        Authentication and quota dependencies used by the routes
-    error_handlers.py      Maps each domain error to its HTTP status code (only place)
-    request_body.py        Size-limited JSON body reader
-    chat.py                POST /v1/chat/completions
-    embeddings.py          POST /v1/embeddings
-    messages.py            POST /v1/messages (Anthropic Messages protocol)
-    health.py              GET /health
-  services/                Business logic: no HTTP, no SQL
-    authentication.py      Bearer JWT verification and active-enrollment check
-    quota.py               Per-student chat and embeddings budgets
-    completions.py         OpenAI calls (plain, streamed and embeddings), traced in Langfuse
-    messages.py            Anthropic Messages calls (plain and streamed), traced as Langfuse generations
-    openai_client.py       Single Langfuse-instrumented OpenAI client
-    anthropic_client.py    Single Anthropic SDK client
-  policies/                Pure rules: no I/O
-    models.py              Model allowlists (OpenAI, embeddings and Claude) and the obsolete-model warning
-    payloads.py            Field allowlists and cost checks for chat, embeddings and Messages bodies
-  repositories/            Data access: SQL only, no business rules
-    students.py            Roster lookup in pgl_proxy.students
-    rate_limits.py         Fixed-window counters in pgl_proxy.rate_limits and embedding_rate_limits
-db/
-  schema.sql            DDL for the pgl_proxy.students table
-scripts/
-  init_db.py             Creates the schema/table in Neon (run once)
-  import_students_csv.py Imports the roster CSV into pgl_proxy.students
-  manage_students.py      CLI to add/activate/deactivate/list registration numbers
-tests/
-  conftest.py            Shared fixtures (test client, mocked OpenAI and repository calls)
-  test_health.py         Tests for GET /health
-  test_validate_model.py Tests for the model allowlist and the obsolete-model warning
-  test_chat_completions.py  Endpoint tests for POST /v1/chat/completions
-  test_embeddings.py     Endpoint tests for POST /v1/embeddings
-  test_messages.py       Endpoint tests for POST /v1/messages (x-api-key, streaming, quota)
-  test_observability.py  Structured log events, LOG_LEVEL and the request log
-  api/
-    test_error_handlers.py Each domain error maps to its status code
-  services/
-    test_authentication.py Token extraction, decoding and roster check
-    test_completions.py    Success and failure events of OpenAI calls, with no prompt text
-    test_message_helpers.py Usage mapping and stream event collection for Messages
-    test_quota.py          Quota limits, messages and enforcement
-  policies/
-    test_payloads.py       Field allowlists and cost checks
-    test_messages_payload.py Messages field allowlist, max_tokens and messages checks
-  repositories/
-    test_students.py       Roster lookup with a fake pool
-    test_rate_limits.py    Fixed-window logic with a fake connection
-.github/workflows/
-  ci.yml              GitHub Actions pipeline: structure, lint, tests with coverage, security
-.pylintrc             Lint configuration (app and scripts strict, tests with relaxed idioms)
-vercel.json           Vercel deployment configuration
-requirements.txt      Runtime dependencies, pinned
-requirements-dev.txt  Runtime + test and quality dependencies, pinned
+| Provider | Key variable | Models currently allowed |
+| --- | --- | --- |
+| OpenAI (chat) | `OPENAI_API_KEY` | `gpt-4o-mini`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-5-nano`, `gpt-5.4-mini`, `gpt-5.6-luna`, `gpt-6-luna` |
+| OpenAI (embeddings) | `OPENAI_API_KEY` | `text-embedding-3-small` |
+| Anthropic (Messages) | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
+
+Two OpenAI models are recommended (`gpt-5.6-luna`, `gpt-6-luna`). The other
+OpenAI models still work, but each request for one logs a `model.obsolete` event.
+
+## How a request flows
+
+```mermaid
+flowchart LR
+    student["Student client"] --> api["api/ controllers: routes, dependencies"]
+    api --> auth["services/authentication: JWT and enrollment"]
+    api --> quota["services/quota: per-student budget"]
+    api --> policies["policies/: model and payload rules"]
+    api --> services["services/: provider calls and Langfuse traces"]
+    auth --> repositories["repositories/: roster lookup"]
+    quota --> repositories
+    services --> openai["OpenAI API"]
+    services --> anthropic["Anthropic API"]
+    repositories --> db["Neon Postgres"]
 ```
 
-## API
+For every request, in this order:
 
-### `POST /v1/chat/completions`
+1. The token is read from `Authorization: Bearer` or from `x-api-key`. Its
+   signature and expiry are checked with `JWT_SECRET_KEY`, which must match the
+   value used by `pgl_auth_server`.
+2. The registration number inside the token must still be active in Neon. A token
+   stays valid for its whole TTL (4 hours), so this check stops a student who was
+   deactivated in the middle of that window.
+3. The student's quota for the endpoint is consumed. The counter is atomic in Neon,
+   so concurrent requests and several serverless instances cannot exceed the limit.
+4. The body is size-limited, parsed, and stripped down to the fields the endpoint
+   allows. Caps are enforced, and the model must be on the allowlist of its provider.
+5. The provider is called with the real key. Langfuse records the call under the
+   student's registration number, and a log event records the outcome.
 
-Mirrors OpenAI's `POST /v1/chat/completions` so LangChain's `ChatOpenAI` (or
-the raw OpenAI SDK) can talk to it without any code changes beyond setting
-`base_url` and `api_key` (the student's JWT from `pgl_auth_server`). Accepts
-the same JSON body as OpenAI (`model`, `messages`, `stream`, etc.).
+## Using the proxy from a client
 
-- Returns `401` if no token was sent, it's malformed, invalid, or expired.
-- Returns `403` if the registration number is inactive, or if the requested model is
-  not in the allowlist.
-- Returns `429` if the registration number has exceeded its request rate limit.
-- Returns `413` if the request body is too large.
-- Returns `400` if the `model` field is missing, the body isn't valid JSON,
-  or `max_tokens`/`n` exceed their caps.
-- Returns the chat completion JSON for regular requests, or relays a
-  server-sent events stream when `"stream": true` is set.
+Students use the token from `pgl_auth` as the API key. The base URL differs by
+protocol, so check which one the client expects:
 
-### `POST /v1/messages`
-
-Mirrors Anthropic's `POST /v1/messages`, so LangChain's `ChatAnthropic` can
-talk to the proxy by changing only `base_url` and `api_key`. The student's JWT
-is sent in the `x-api-key` header, which is where the Anthropic SDK puts the key.
+| Client | `base_url` | Token header |
+| --- | --- | --- |
+| `ChatOpenAI`, `OpenAIEmbeddings`, OpenAI SDK | `https://<proxy>/v1` | `Authorization: Bearer` (sent by the SDK) |
+| `ChatAnthropic`, Anthropic SDK | `https://<proxy>` (no `/v1`, the SDK adds it) | `x-api-key` (sent by the SDK) |
 
 ```python
+from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
 
-llm = ChatAnthropic(
+openai_llm = ChatOpenAI(
+    model="gpt-4o-mini",
+    base_url="https://<proxy>/v1",
+    api_key=token,
+)
+
+claude = ChatAnthropic(
     model="claude-haiku-5-5",
-    base_url="https://pgl-proxy.vercel.app",  # or your self-hosted URL, without /v1
-    api_key=token,                           # the student's pgl_auth JWT
+    base_url="https://<proxy>",
+    api_key=token,
     max_tokens=512,
 )
-llm.invoke("Explique o que é um proxy reverso.")
 ```
 
-- The body follows Anthropic's Messages schema, and `max_tokens` is required.
-  It must be between 1 and 2048.
-- Only the Claude model in the allowlist is accepted (see below). Any other
-  model returns `403`.
-- The proxy sets `metadata.user_id` to the student's registration number and
-  ignores any `metadata` the student sends.
-- Returns `401`, `403`, `429` and `413` in the same cases as the other endpoints.
-  `400` is returned when `max_tokens` or `messages` is missing or invalid.
-- Returns the Messages JSON for regular requests. With `"stream": true` (sent
-  when you call `llm.stream()` in `ChatAnthropic`), it relays Anthropic's
-  server-sent events unchanged, with an `event:` line and a `data:` line for each event.
-- The request uses the same per-student chat quota as `/v1/chat/completions`.
+To get the token, a student registers a password and logs in through
+`pgl_auth` (see that repository, or the `pgl_auth` PyPI package):
 
-### `GET /health`
+```python
+from pgl_auth import PGLAuthClient
 
-Simple liveness check. Returns `{"status": "ok"}`.
+token = PGLAuthClient().login(registration_number="20231001", senha="...")
+```
 
-## Allowed models
+The proxy never receives the password.
 
-The set of models students may request is defined in `ALLOWED_MODELS` in
-[`app/policies/models.py`](app/policies/models.py). Requests for any other model are rejected
-before they reach OpenAI, keeping costs predictable.
+## Guardrails
 
-Claude models are allowed on `/v1/messages` only, through `ALLOWED_ANTHROPIC_MODELS`.
-The enabled model is `claude-haiku-5-5`. Embeddings have their own allowlist,
-`ALLOWED_EMBEDDING_MODELS`.
+| Guardrail | Applies to | Limit | Rejected with |
+| --- | --- | --- | --- |
+| Chat quota per student | `/v1/chat/completions`, `/v1/messages` | 20 requests per 60 s | `429` |
+| Embeddings quota per student | `/v1/embeddings` | 300 requests per 60 s | `429` |
+| Body size | chat and Messages | 256 KiB | `413` |
+| Body size | embeddings | 2 MiB | `413` |
+| Output tokens | chat and Messages | `max_tokens` (and `max_completion_tokens`) up to 2048; Messages requires `max_tokens` | `400` |
+| Completions per request | chat | `n` up to 1 | `400` |
+| Embedding batch | embeddings | up to 2048 texts and 300,000 characters per request | `400` |
+| Embedding size | embeddings | `dimensions` from 1 to 1536 | `400` |
+| Fields | every endpoint | only the fields listed for the endpoint are forwarded; the rest is dropped | none |
+| `metadata` | Messages | replaced by `metadata.user_id` set by the proxy | none |
 
-Two OpenAI models are recommended: `gpt-5.6-luna` and `gpt-6-luna` (`RECOMMENDED_MODELS`). The other
-allowed models still work, but each request for one logs a warning that the model is obsolete.
-The proxy does not block them, so students are not interrupted.
+The limits live in [`app/limits.py`](app/limits.py). The field allowlists live in
+[`app/policies/payloads.py`](app/policies/payloads.py).
 
-## Abuse protection
-
-Beyond the model allowlist, the proxy applies a few more guardrails before
-forwarding a request to OpenAI. The field allowlists and cost checks live in
-[`app/policies/payloads.py`](app/policies/payloads.py), and the numeric caps
-live in [`app/limits.py`](app/limits.py):
-
-- **Payload allowlist** (`ALLOWED_PAYLOAD_FIELDS`): only known OpenAI chat
-  completion fields are forwarded — anything else in the request body is
-  dropped, so a student can't smuggle in unexpected fields (including a
-  `metadata` field, which would otherwise collide with the one the proxy
-  adds itself for Langfuse).
-- **Cost caps**: `max_tokens`/`max_completion_tokens` above
-  `MAX_TOKENS_LIMIT` (2048) or `n` above `MAX_N` (1) are rejected with
-  `400`, capping the worst case cost of a single request.
-- **Request body size limit**: bodies over `MAX_REQUEST_BODY_BYTES`
-  (256 KiB) are rejected with `413` before being parsed.
-- **Per-registration-number rate limit**: `RATE_LIMIT_MAX_REQUESTS` (20) requests per
-  `RATE_LIMIT_WINDOW_SECONDS` (60) window, enforced atomically in Neon
-  (`pgl_proxy.rate_limits`, see [`app/repositories/rate_limits.py`](app/repositories/rate_limits.py)) — this works
-  correctly even across multiple serverless instances, unlike an in-memory
-  counter would.
+The quota is a fixed window in Neon, stored in `pgl_proxy.rate_limits` (chat and
+Messages) and `pgl_proxy.embedding_rate_limits`, implemented in
+[`app/repositories/rate_limits.py`](app/repositories/rate_limits.py).
 
 ## Monitoring and logs
 
-The proxy writes one JSON object per event to stdout. Vercel keeps those
-lines in the function logs, so you can follow the proxy from the Vercel
-dashboard without any other tool. Langfuse still holds the traces of the
-OpenAI calls; these logs cover what Langfuse does not show, such as rejected
-requests and quota blocks.
+The proxy writes one JSON object per event to stdout. Vercel keeps those lines in
+the function logs, so the proxy can be followed from the Vercel dashboard without
+any other tool. Langfuse holds the traces of every provider call. The logs cover
+what Langfuse does not show, such as rejected requests and quota blocks.
 
 | Event | Level | Written when | Main fields |
 | --- | --- | --- | --- |
 | `request.completed` | INFO (ERROR for 5xx) | every request | `method`, `path`, `status_code`, `duration_ms` |
 | `request.rejected` | WARNING | a request is refused with a 4xx error | `error`, `status_code`, `method`, `path`, `detail` |
 | `auth.denied` | WARNING | the registration number is unknown or inactive | `registration_number`, `reason` |
-| `quota.exceeded` | WARNING | a student has used up the chat or embeddings budget | `registration_number`, `kind`, `max_requests`, `window_seconds` |
+| `quota.exceeded` | WARNING | a student has used up a quota | `registration_number`, `kind`, `max_requests`, `window_seconds` |
 | `model.obsolete` | WARNING | an allowed but obsolete model is requested | `model`, `recommended_models` |
-| `completion.succeeded` | INFO | a provider call finishes, streamed or not | `kind` (`chat`, `embeddings` or `messages`), `model`, `registration_number`, `stream`, `duration_ms`, `usage` |
+| `completion.succeeded` | INFO | a provider call finishes, streamed or not | `kind` (`chat`, `embeddings`, `messages`), `model`, `registration_number`, `stream`, `duration_ms`, `usage` |
 | `completion.failed` | ERROR | a provider rejects or fails a call | `kind`, `model`, `registration_number`, `error`, `status_code`, `duration_ms` |
 
-A quota block looks like this in the log:
+A quota block looks like this:
 
 ```json
 {"timestamp": "2026-12-01T10:00:00.000+00:00", "level": "WARNING", "event": "quota.exceeded", "registration_number": "20230001", "kind": "chat", "max_requests": 20, "window_seconds": 60}
 ```
 
-To follow the proxy in Vercel, open the project, go to its logs (runtime
-logs), and search for the event name, for example `"event":"quota.exceeded"`
-or `"event":"completion.failed"`. Each line can be read as JSON, so the
+To follow the proxy in Vercel, open the project's runtime logs and search for the
+event name, for example `"event":"quota.exceeded"`. Each line is JSON, so the
 fields can be compared across requests.
 
-Set `LOG_LEVEL` in the Vercel project to `INFO` (the default), `WARNING` or
-`ERROR` to choose how much is written. The events are written at the level
-listed in the table, so `WARNING` keeps the rejections and blocks and drops
-the routine `request.completed` and `completion.succeeded` lines.
+`LOG_LEVEL` chooses how much is written: `INFO` (the default), `WARNING` or
+`ERROR`. At `WARNING`, the rejections and blocks are kept and the routine
+`request.completed` and `completion.succeeded` lines are dropped.
 
-What the logs never contain: API keys, bearer tokens, the query string of a
-request, prompts, or completion text. The registration number is written,
-because it is the identifier the proxy already uses for Langfuse.
+The logs never contain API keys, bearer tokens, the query string of a request,
+prompts, or completion text. The registration number is written, because it is
+the identifier the proxy already uses in Langfuse.
 
 ## Student enrollment (Neon)
 
-Only registration numbers registered and marked active in `pgl_proxy.students` may
-authenticate (whether getting a token from `pgl_auth_server`, or using this
-proxy with one). This repo owns that table; it does not store credentials.
+Only registration numbers marked active in `pgl_proxy.students` may use the proxy,
+whichever provider they call. This repository owns that table. It does not store
+credentials.
 
-1. **Create the schema/tables** (once, or whenever
-   [`db/schema.sql`](db/schema.sql) changes — it's idempotent and never
-   drops existing tables or rows):
+1. **Create the schema and tables** (once, or whenever
+   [`db/schema.sql`](db/schema.sql) changes; it is idempotent and never drops
+   existing tables or rows):
 
    ```bash
    python -m scripts.init_db
@@ -256,26 +187,21 @@ proxy with one). This repo owns that table; it does not store credentials.
 
    This creates `pgl_proxy.students`:
 
-   | column          | type          | notes                                  |
-   |-----------------|---------------|------------------------------------------|
-   | `registration_number` | `text`  | primary key, the enrollment number     |
-   | `id`            | `uuid`        | auto-generated surrogate id            |
-   | `full_name`     | `text`        | from Canvas "Nome"                     |
-   | `login_id`      | `text`        | from Canvas "ID de Login"               |
-   | `sis_id`        | `text`        | from Canvas "ID do SIS"                 |
-   | `course`        | `text`        | from Canvas "Seção"                     |
-   | `role`          | `text`        | from Canvas "Papel"                     |
-   | `is_active`     | `boolean`     | defaults to `true`                     |
-   | `last_modified` | `timestamptz` | auto-updated by a trigger on `UPDATE`  |
+   | column | type | notes |
+   | --- | --- | --- |
+   | `registration_number` | `text` | primary key, the enrollment number |
+   | `id` | `uuid` | auto-generated surrogate id |
+   | `full_name` | `text` | from Canvas "Nome" |
+   | `login_id` | `text` | from Canvas "ID de Login" |
+   | `sis_id` | `text` | from Canvas "ID do SIS" |
+   | `course` | `text` | from Canvas "Seção" |
+   | `role` | `text` | from Canvas "Papel" |
+   | `is_active` | `boolean` | defaults to `true` |
+   | `last_modified` | `timestamptz` | updated by a trigger on `UPDATE` |
 
-   ...and `pgl_proxy.rate_limits`, used by the abuse-protection rate
-   limiter (see above):
-
-   | column          | type          | notes                                  |
-   |-----------------|---------------|------------------------------------------|
-   | `registration_number` | `text`  | primary key, references `students`     |
-   | `window_start`  | `timestamptz` | start of the current fixed window      |
-   | `request_count` | `int`         | requests counted in the current window |
+   and the two quota tables, `pgl_proxy.rate_limits` and
+   `pgl_proxy.embedding_rate_limits`, with the columns `registration_number`,
+   `window_start` and `request_count`.
 
 2. **Manage registration numbers** with the companion CLI:
 
@@ -286,25 +212,34 @@ proxy with one). This repo owns that table; it does not store credentials.
    python -m scripts.manage_students list
    ```
 
-   For a full roster export from Canvas ("People" page → export as CSV,
-   or transcribed into [`db/roster.csv`](db/roster.csv) with columns
-   `registration_number,full_name,login_id,sis_id,course,role`), bulk-import it
-   instead — this upserts by registration_number and marks every imported row active:
+   For a full roster exported from Canvas ("People" page, exported as CSV, or
+   transcribed into [`db/roster.csv`](db/roster.csv) with the columns
+   `registration_number,full_name,login_id,sis_id,course,role`), import it in bulk.
+   The import upserts by registration number and marks every row active:
 
    ```bash
    python -m scripts.import_students_csv db/roster.csv
    ```
 
-3. Once enrolled, students register a password and log in through
-   `pgl_auth_server` (see that repo, or the `pgl_auth` PyPI package), and
-   set the resulting JWT as `api_key`, e.g.:
+## Configuration
 
-   ```python
-   from pgl_auth import PGLAuthClient
-   token = PGLAuthClient().login(registration_number="20231001", senha="...")
+Set these variables locally (or in a `.env` file, which `.gitignore` excludes) and
+in the Vercel project settings:
 
-   ChatOpenAI(base_url="http://your-server:8000/v1", api_key=token)
-   ```
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | yes | Key for the OpenAI endpoints. |
+| `ANTHROPIC_API_KEY` | yes | Key for the Anthropic endpoint. |
+| `NEON_DATABASE_URL` | yes | Neon connection string for the roster and the quotas. |
+| `JWT_SECRET_KEY` | yes | Must be the same value configured on `pgl_auth_server`. |
+| `LANGFUSE_PUBLIC_KEY` | yes | Langfuse project key used for traces. |
+| `LANGFUSE_SECRET_KEY` | yes | Langfuse project secret. |
+| `LANGFUSE_BASE_URL` | no | Langfuse host. Defaults to Langfuse Cloud. Replaces the deprecated `LANGFUSE_HOST`. |
+| `LOG_LEVEL` | no | `INFO` (default), `WARNING` or `ERROR`. See [Monitoring and logs](#monitoring-and-logs). |
+
+`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `NEON_DATABASE_URL` and `JWT_SECRET_KEY` are
+read when the app is imported, so the proxy does not start while any of them is
+missing. The Langfuse keys are needed for traces only.
 
 ## Running locally
 
@@ -315,28 +250,110 @@ export OPENAI_API_KEY="sk-..."
 export ANTHROPIC_API_KEY="sk-ant-..."
 export LANGFUSE_PUBLIC_KEY="pk-lf-..."
 export LANGFUSE_SECRET_KEY="sk-lf-..."
-export LANGFUSE_HOST="https://cloud.langfuse.com"  # or your self-hosted URL
+export LANGFUSE_BASE_URL="https://cloud.langfuse.com"  # or your self-hosted URL
 export NEON_DATABASE_URL="postgresql://..."
 export JWT_SECRET_KEY="..."  # must match pgl_auth_server's JWT_SECRET_KEY
 
-python -m scripts.init_db  # once, to create the schema/table
+python -m scripts.init_db  # once, to create the schema and tables
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Alternatively, put these values in a local `.env` file (already excluded
-from version control by `.gitignore`) and load it with your tool of choice
-before starting the server.
+## Adding a provider or an endpoint
+
+The layers are the same for every provider. Adding one means touching these
+places, in this order:
+
+1. **Configuration.** Read the new key in [`app/config.py`](app/config.py) from
+   the environment, and document it in the table above.
+2. **Provider client.** Create one SDK client in `app/services/<provider>_client.py`.
+   Create it once, at import, like the existing OpenAI and Anthropic clients.
+3. **Policies.** Add the allowlist of models to
+   [`app/policies/models.py`](app/policies/models.py), and the field allowlist
+   and caps to [`app/policies/payloads.py`](app/policies/payloads.py). Policies are
+   pure: they raise domain errors from [`app/errors.py`](app/errors.py) and do not
+   know about HTTP.
+4. **Service.** Add the calls to `app/services/`. Trace each call in Langfuse
+   under the student's `user_id`, and write `completion.succeeded` or
+   `completion.failed` with the provider's `kind`. Catch only the provider SDK's
+   own error type, so that unexpected errors still surface.
+5. **Controller.** Add the route in `app/api/`. The route depends on an existing
+   quota dependency (`require_chat_quota` or `require_embeddings_quota`), or on a
+   new one in `app/api/dependencies.py` if the endpoint has its own quota.
+6. **Registration.** Include the router in [`app/main.py`](app/main.py).
+7. **Tests.** Mirror the layers under `tests/`. Add endpoint tests with a mock
+   fixture in `tests/conftest.py` (the existing ones mock the provider call, so no
+   real key or network is needed), plus unit tests for the policy and the service.
+   Langfuse tracing is off in the test environment (`LANGFUSE_TRACING_ENABLED=false`).
+8. **Documentation.** Update this README: the endpoints table, the providers table,
+   the configuration table, and the event table if a new event was added.
+
+## Project structure
+
+```
+app/
+  main.py                  Assembly only: lifespan, FastAPI app, error handlers, routers
+  errors.py                Domain errors (no HTTP): invalid request, auth, access, quota, size
+  observability.py         Structured JSON logs to stdout, and the request log middleware
+  limits.py                Numeric caps on tokens, completions, body sizes and quotas
+  db.py                    Shared Neon connection pool (created and closed here)
+  config.py                Environment-derived configuration
+  api/                     Controllers: HTTP only
+    dependencies.py        Authentication and quota dependencies used by the routes
+    error_handlers.py      Maps each domain error to its HTTP status code (only place)
+    request_body.py        Size-limited JSON body reader
+    chat.py                POST /v1/chat/completions
+    embeddings.py          POST /v1/embeddings
+    messages.py            POST /v1/messages
+    health.py              GET /health
+  services/                Business logic: no HTTP, no SQL
+    authentication.py      Token verification and the active-enrollment check
+    quota.py               Per-student budgets for chat and embeddings
+    completions.py         OpenAI calls (plain, streamed and embeddings), traced in Langfuse
+    messages.py            Anthropic Messages calls (plain and streamed), traced as Langfuse generations
+    openai_client.py       Single Langfuse-instrumented OpenAI client
+    anthropic_client.py    Single Anthropic SDK client
+  policies/                Pure rules: no I/O
+    models.py              Model allowlists per provider and the obsolete-model warning
+    payloads.py            Field allowlists and cost checks per endpoint
+  repositories/           Data access: SQL only, no business rules
+    students.py            Roster lookup in pgl_proxy.students
+    rate_limits.py         Fixed-window counters for the quotas
+db/
+  schema.sql               DDL for the roster and the quota tables
+scripts/
+  init_db.py               Creates the schema and tables in Neon (run once)
+  import_students_csv.py   Imports the roster CSV into pgl_proxy.students
+  manage_students.py       CLI to add, activate, deactivate and list registration numbers
+tests/
+  conftest.py              Shared fixtures: test client, provider and repository mocks
+  test_health.py           GET /health
+  test_validate_model.py   Model allowlists and the obsolete-model event
+  test_chat_completions.py Endpoint tests for POST /v1/chat/completions
+  test_embeddings.py       Endpoint tests for POST /v1/embeddings
+  test_messages.py         Endpoint tests for POST /v1/messages
+  test_observability.py    Log events, LOG_LEVEL and the request log
+  api/                     Each domain error maps to its status code
+  services/                Authentication, completions, quotas and Messages helpers
+  policies/                Field allowlists, caps and the Messages payload rules
+  repositories/            Roster lookup and fixed-window counters, with fake pools
+.github/workflows/
+  ci.yml                   Pipeline: structure, lint, tests with coverage, security
+.pylintrc                  Lint configuration (app and scripts strict, tests relaxed)
+vercel.json                Vercel deployment configuration
+requirements.txt           Runtime dependencies, pinned
+requirements-dev.txt       Runtime and quality dependencies, pinned
+```
 
 ## Testing
 
-Install the dev dependencies and run the suite with `pytest`:
+Install the dev dependencies and run the suite:
 
 ```bash
 pip install -r requirements-dev.txt
 pytest -v
 ```
 
-Quality checks run in CI, and you can run them locally with the same commands:
+Quality checks run in CI. They can be run locally with the same commands:
 
 ```bash
 pylint app scripts                                   # strict: must score 10/10
@@ -346,37 +363,26 @@ bandit -r app scripts -ll -s B608                    # security lint
 pip-audit -r requirements.txt                        # known vulnerabilities
 ```
 
-The test suite mocks both the OpenAI client and the Neon lookup entirely
-(see [`tests/conftest.py`](tests/conftest.py)), so no real API key,
-database, or network access is required to run it. Test JWTs are minted
-locally with a fixed test `JWT_SECRET_KEY`, matching how `pgl_auth_server`
-signs real ones. It covers:
+The suite mocks every provider client and the Neon lookups (see
+[`tests/conftest.py`](tests/conftest.py)), so it needs no real API key, database or
+network access. Test JWTs are signed locally with a fixed test secret, the same way
+`pgl_auth_server` signs real ones. The tests cover:
 
-- The `/health` endpoint.
-- The authentication service (`authenticate_bearer_token`): missing or
-  malformed header, invalid, wrong-secret or expired token, inactive or
-  unknown registration number, valid token.
-- The quota service (`enforce_quota`): limits, messages, and the 429 when
-  the budget is used up.
-- The model allowlist (`validate_model`) and the payload checks
-  (`sanitize_payload`, `sanitize_embedding_payload`, `sanitize_messages_payload`).
-- The Messages endpoint (`/v1/messages`): the `x-api-key` header, streaming
-  events in Anthropic's format, the `user_id` sent to Anthropic, and the
-  quota and error cases.
-- The repositories, with a fake pool: roster lookup and the fixed-window
-  counter (new window, increment, limit reached, unknown kind).
-- The error handler: every domain error becomes the right HTTP status.
-- The structured logs: event names and fields, `LOG_LEVEL`, one handler
-  installed once, and the request log without the query string. The tests
-  also check that tokens, query values and prompt text never reach the logs.
-- `/v1/chat/completions` and `/v1/embeddings` end to end: missing auth,
-  missing or disallowed models, quotas, body limits, successful completions,
-  streaming (SSE), and upstream error propagation.
+- Authentication: the `Authorization` and `x-api-key` headers, malformed, invalid,
+  expired and wrong-secret tokens, inactive and unknown registration numbers.
+- Quotas: limits, messages and the `429` when a budget is used up.
+- Policies: model allowlists per provider, field allowlists and caps.
+- Endpoints, end to end: missing auth, disallowed models, quotas, body limits,
+  successful calls, streaming in each provider's format, and upstream errors.
+- Repositories, with fake pools: roster lookup and fixed-window counters.
+- Errors: each domain error maps to the right status code.
+- Logs: event names and fields, `LOG_LEVEL`, one handler, no query string, and no
+  token, query value or prompt text in the output.
 
 ## Continuous integration
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request. Each job
-must pass for the pipeline to succeed:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull
+request. Each job must pass for the pipeline to succeed:
 
 | Job | What it checks |
 | --- | --- |
@@ -389,75 +395,63 @@ must pass for the pipeline to succeed:
 `app/repositories/rate_limits.py` comes from the fixed `RATE_LIMIT_TABLES` mapping,
 and every value is a bound query parameter.
 
-`not-context-manager` is disabled in `.pylintrc` because pylint cannot see that Langfuse's
-`propagate_attributes` is a context manager.
+`not-context-manager` is disabled in `.pylintrc` because pylint cannot see that
+Langfuse's `propagate_attributes` is a context manager.
 
 ## Deployment (Vercel)
 
-[`vercel.json`](vercel.json) deploys `app/main.py` as a Python serverless
-function using `@vercel/python`, routing every path to the FastAPI app.
+[`vercel.json`](vercel.json) deploys `app/main.py` as a Python serverless function
+with `@vercel/python`, routing every path to the FastAPI app.
 
-Set the following environment variables in the Vercel project settings
-before deploying:
+Set the variables from the [Configuration](#configuration) table in the Vercel
+project settings before deploying. `JWT_SECRET_KEY` must be the exact value
+configured on `pgl_auth_server`, since that service signs the tokens the proxy
+verifies.
 
-- `OPENAI_API_KEY`
-- `ANTHROPIC_API_KEY` — the Anthropic key used for the Claude models. The
-  proxy does not start without it, like the OpenAI key.
-- `LANGFUSE_PUBLIC_KEY`
-- `LANGFUSE_SECRET_KEY`
-- `LANGFUSE_HOST`
-- `NEON_DATABASE_URL`
-- `JWT_SECRET_KEY` — must be the exact same value configured on
-  `pgl_auth_server`, since that's the service that actually signs the
-  tokens this proxy verifies.
-- `LOG_LEVEL` (optional) — `INFO` by default. See
-  [Monitoring and logs](#monitoring-and-logs).
+> **Streaming caveat:** Vercel serverless functions have an execution time limit
+> (10 s on the free plan, longer on paid plans). A streamed response from any
+> provider that runs longer than that is cut off. If long generations are common,
+> host the proxy on a platform with long-lived processes (for example Render,
+> Fly.io or Railway).
 
-> **Streaming caveat:** Vercel serverless functions have an execution time
-> limit (10s on the free plan, longer on paid plans). If streamed OpenAI
-> responses run longer than that limit, consider hosting the proxy on a
-> platform with long-lived processes instead (e.g. Render, Fly.io,
-> Railway).
+## Status and known limits
+
+- The OpenAI endpoints are in use. The Anthropic endpoint (`/v1/messages`, model
+  `claude-haiku-5-5`) is implemented and covered by tests with a mocked SDK client.
+  It still needs a live check with a real key and an enrolled student.
+- Errors returned by a provider are not mapped to their own status codes yet. The
+  proxy answers `500`, and the provider's status is only in the `completion.failed`
+  log event. Mapping them is a planned follow-up.
+- The Anthropic endpoint uses the native protocol. Anthropic's OpenAI-compatible
+  layer is not used, because Anthropic documents it as a testing tool and it ignores
+  `metadata`.
 
 ## Architecture overview
 
 ```mermaid
 flowchart LR
     repo["pgl_proxy"]
-    repo --> d0["app/"]
-    repo --> d1["db/"]
-    repo --> d2["examples/"]
-    repo --> d3["scripts/"]
-    repo --> d4["tests/"]
+    repo --> d0["app/: controllers, services, policies, repositories"]
+    repo --> d1["db/: schema"]
+    repo --> d2["scripts/: roster and schema tools"]
+    repo --> d3["tests/: unit and endpoint tests"]
 ```
 
 ### Layers
 
-The code follows a controller, service and repository split. Each layer may
-only call the layers below it:
+The code follows a controller, service and repository split. Each layer may only
+call the layers below it:
 
 | Layer | Folder | Responsibility | Knows about |
 | --- | --- | --- | --- |
 | Controller | `app/api/` | Routes, dependencies and error-to-HTTP mapping | HTTP, services, policies |
-| Service | `app/services/` | Authentication, quotas and OpenAI calls | Policies, repositories, domain errors |
+| Service | `app/services/` | Authentication, quotas and provider calls | Policies, repositories, domain errors |
 | Policy | `app/policies/` | Allowlists and payload checks, as pure functions | Domain errors only |
 | Repository | `app/repositories/` | SQL queries on the Neon tables | `app/db.py` (the pool) |
 
-The logs in `app/observability.py` are the one cross-cutting concern: every
-layer may write an event, and none of them depends on the logs to work.
+The logs in `app/observability.py` are the one cross-cutting concern: every layer
+may write an event, and none of them depends on the logs to work.
 
-Services and policies raise domain errors from `app/errors.py`, and never an
-HTTP exception. The only mapping from errors to status codes is
+Services and policies raise domain errors from `app/errors.py` and never an HTTP
+exception. The only mapping from errors to status codes is
 `app/api/error_handlers.py`, so a status code can be changed in one place.
-
-Each request goes through the layers in this order:
-
-```mermaid
-flowchart LR
-    student["Student client"] --> api["api/ controllers"]
-    api --> policies["policies/ allowlists and payload checks"]
-    api --> services["services/ authentication, quota, completions"]
-    services --> repositories["repositories/ students, rate_limits"]
-    repositories --> db["db.py Neon pool"]
-    services --> openai["OpenAI API through the Langfuse client"]
-```

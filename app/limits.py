@@ -13,6 +13,14 @@ MAX_EMBEDDING_INPUTS = 2048
 #: 75,000 tokens, well under the OpenAI limit of 300,000 tokens per request).
 MAX_EMBEDDING_CHARS = 300_000
 
+#: Largest number of tokens in one input when the client sends token ids
+#: (the OpenAI limit for text-embedding-3 models).
+MAX_EMBEDDING_TOKENS_PER_INPUT = 8191
+
+#: Largest total number of tokens in one embeddings request, when the client
+#: sends token ids (the OpenAI limit per request).
+MAX_EMBEDDING_TOKENS = 300_000
+
 #: Largest vector size a student may ask for.
 MAX_EMBEDDING_DIMENSIONS = 1536
 

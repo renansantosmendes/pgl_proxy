@@ -34,6 +34,7 @@ providers and endpoints are added in the same layers, as described in
 | `POST /v1/chat/completions` | OpenAI Chat Completions | OpenAI | `ChatOpenAI`, OpenAI SDK | `Authorization: Bearer` |
 | `POST /v1/embeddings` | OpenAI Embeddings | OpenAI | `OpenAIEmbeddings`, OpenAI SDK | `Authorization: Bearer` |
 | `POST /v1/messages` | Anthropic Messages | Anthropic | `ChatAnthropic`, Anthropic SDK | `x-api-key` (or `Authorization: Bearer`) |
+| `POST /v1/messages/count_tokens` | Anthropic token counting | Anthropic | `ChatAnthropic` (`get_num_tokens_from_messages`) | `x-api-key` (or `Authorization: Bearer`) |
 | `GET /health` | none | none | liveness check | none |
 
 The models each provider may serve are defined in
@@ -47,6 +48,28 @@ The models each provider may serve are defined in
 
 Two OpenAI models are recommended (`gpt-5.6-luna`, `gpt-6-luna`). The other
 OpenAI models still work, but each request for one logs a `model.obsolete` event.
+
+## API documentation (Swagger UI)
+
+The proxy documents itself with OpenAPI. When the server is running, these pages
+are available:
+
+| Page | URL | Use |
+| --- | --- | --- |
+| Swagger UI | `<proxy>/docs` | Browse the endpoints, read the examples, and try requests. |
+| ReDoc | `<proxy>/redoc` | Read-only reference, with the same content. |
+| OpenAPI schema | `<proxy>/openapi.json` | Machine-readable schema, for code generators and other tools. |
+
+To try a protected endpoint from Swagger UI, click **Authorize** and paste your
+pgl_auth token into either field. The **BearerAuth** field is for
+`Authorization: Bearer`, and the **ApiKeyAuth** field is for `x-api-key`. Either one
+is enough. Then open an endpoint, choose one of its examples, and click **Execute**.
+
+The documentation is defined in [`app/api/openapi.py`](app/api/openapi.py) (tags,
+descriptions, examples and the shared error responses) and in
+[`app/api/schemas.py`](app/api/schemas.py) (the error and health bodies). The
+routes in `app/api/` reference both. When an endpoint is added or changed, update
+these files together with the tables in this README.
 
 ## How a request flows
 
@@ -128,9 +151,11 @@ The proxy never receives the password.
 | Body size | embeddings | 2 MiB | `413` |
 | Output tokens | chat and Messages | `max_tokens` (and `max_completion_tokens`) up to 2048; Messages requires `max_tokens` | `400` |
 | Completions per request | chat | `n` up to 1 | `400` |
-| Embedding batch | embeddings | up to 2048 texts and 300,000 characters per request | `400` |
+| Embedding batch | embeddings | up to 2048 inputs per request; 300,000 characters for texts, or 300,000 tokens for token arrays | `400` |
+| Embedding token array | embeddings | at most 8191 tokens per input; token ids must be non-negative integers | `400` |
 | Embedding size | embeddings | `dimensions` from 1 to 1536 | `400` |
-| Fields | every endpoint | only the fields listed for the endpoint are forwarded; the rest is dropped | none |
+| Fields | every endpoint | only the fields listed for the endpoint are forwarded; the rest is dropped and its name is logged | none |
+| `service_tier` | chat | never forwarded from the student: it changes the price and priority of a call | none (dropped) |
 | `metadata` | Messages | replaced by `metadata.user_id` set by the proxy | none |
 
 The limits live in [`app/limits.py`](app/limits.py). The field allowlists live in
@@ -154,6 +179,7 @@ what Langfuse does not show, such as rejected requests and quota blocks.
 | `auth.denied` | WARNING | the registration number is unknown or inactive | `registration_number`, `reason` |
 | `quota.exceeded` | WARNING | a student has used up a quota | `registration_number`, `kind`, `max_requests`, `window_seconds` |
 | `model.obsolete` | WARNING | an allowed but obsolete model is requested | `model`, `recommended_models` |
+| `request.fields_dropped` | INFO | the body has fields the endpoint does not forward | `endpoint`, `fields` (names only, never values) |
 | `completion.succeeded` | INFO | a provider call finishes, streamed or not | `kind` (`chat`, `embeddings`, `messages`), `model`, `registration_number`, `stream`, `duration_ms`, `usage` |
 | `completion.failed` | ERROR | a provider rejects or fails a call | `kind`, `model`, `registration_number`, `error`, `status_code`, `duration_ms` |
 
@@ -309,6 +335,8 @@ app/
     embeddings.py          POST /v1/embeddings
     messages.py            POST /v1/messages
     health.py              GET /health
+    openapi.py             Swagger UI content: tags, descriptions, examples, shared errors
+    schemas.py             Error and health response models shown in the schema
   services/                Business logic: no HTTP, no SQL
     authentication.py      Token verification and the active-enrollment check
     quota.py               Per-student budgets for chat and embeddings
@@ -335,7 +363,10 @@ tests/
   test_chat_completions.py Endpoint tests for POST /v1/chat/completions
   test_embeddings.py       Endpoint tests for POST /v1/embeddings
   test_messages.py         Endpoint tests for POST /v1/messages
+  test_count_tokens.py     Endpoint tests for POST /v1/messages/count_tokens
+  test_langchain_compatibility.py  Token arrays, thinking, stream_options, dropped fields
   test_observability.py    Log events, LOG_LEVEL and the request log
+  test_openapi.py          Swagger UI, schema, security schemes, examples and error responses
   api/                     Each domain error maps to its status code
   services/                Authentication, completions, quotas and Messages helpers
   policies/                Field allowlists, caps and the Messages payload rules
@@ -429,6 +460,18 @@ verifies.
 - The Anthropic endpoint uses the native protocol. Anthropic's OpenAI-compatible
   layer is not used, because Anthropic documents it as a testing tool and it ignores
   `metadata`.
+- LangChain compatibility, as checked against `langchain-openai` 1.8.5 and
+  `langchain-anthropic` 1.7.13:
+  - `OpenAIEmbeddings` works with its default settings. It sends token arrays,
+    which the proxy accepts.
+  - `ChatAnthropic` extended thinking (`thinking`) is forwarded.
+  - `ChatOpenAI` `stream_options` (used for token usage in streams),
+    `reasoning_effort` and `parallel_tool_calls` are forwarded.
+  - `get_num_tokens_from_messages` works through `/v1/messages/count_tokens`.
+  - Fields the proxy does not forward are dropped, and only their names are
+    logged, as `request.fields_dropped`.
+  - These checks read the library code. A live run with a real key and an
+    enrolled student is still pending.
 
 ## Architecture overview
 

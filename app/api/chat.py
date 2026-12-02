@@ -4,15 +4,51 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.api.dependencies import require_chat_quota
-from app.api.request_body import read_json_body
+from app.api.openapi import (
+    AUTH_ERROR_DESCRIPTIONS,
+    BODY_ERROR_DESCRIPTIONS,
+    CHAT_DESCRIPTION,
+    CHAT_REQUEST_EXAMPLES,
+    CHAT_RESPONSE_EXAMPLE,
+    CHAT_STREAM_EXAMPLE,
+    QUOTA_ERROR_DESCRIPTIONS,
+    TAG_OPENAI,
+    error_responses,
+    json_request_body,
+)
+from app.api.request_body import log_dropped_fields, read_json_body
 from app.policies.models import validate_model
-from app.policies.payloads import sanitize_payload
+from app.policies.payloads import ALLOWED_PAYLOAD_FIELDS, sanitize_payload
 from app.services.completions import create_chat_completion, stream_chat_completion
 
 router = APIRouter()
 
 
-@router.post("/v1/chat/completions")
+@router.post(
+    "/v1/chat/completions",
+    tags=[TAG_OPENAI],
+    summary="Create a chat completion (OpenAI)",
+    description=CHAT_DESCRIPTION,
+    responses={
+        200: {
+            "description": "The chat completion, or an event stream when `stream` is true.",
+            "content": {
+                "application/json": {"example": CHAT_RESPONSE_EXAMPLE},
+                "text/event-stream": {"example": CHAT_STREAM_EXAMPLE},
+            },
+        },
+        **error_responses(
+            {
+                **BODY_ERROR_DESCRIPTIONS,
+                **AUTH_ERROR_DESCRIPTIONS,
+                **QUOTA_ERROR_DESCRIPTIONS,
+            }
+        ),
+    },
+    openapi_extra={
+        "requestBody": json_request_body(CHAT_REQUEST_EXAMPLES),
+    },
+)
 async def chat_completions(
     request: Request,
     registration_number: str = Depends(require_chat_quota),
@@ -39,7 +75,9 @@ async def chat_completions(
         ``StreamingResponse`` that relays OpenAI's server-sent events when
         the body has ``"stream": true``.
     """
-    payload = sanitize_payload(await read_json_body(request))
+    body = await read_json_body(request)
+    log_dropped_fields("/v1/chat/completions", body, ALLOWED_PAYLOAD_FIELDS)
+    payload = sanitize_payload(body)
     validate_model(payload.get("model"))
 
     if payload.get("stream", False):

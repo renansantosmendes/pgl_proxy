@@ -31,6 +31,16 @@ from app.repositories import students as students_repository  # noqa: E402
 from app.services.anthropic_client import anthropic_client  # noqa: E402
 from app.services.openai_client import openai_client  # noqa: E402
 
+ANTHROPIC_MESSAGE_PAYLOAD = {
+    "id": "msg_test",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-haiku-5-5",
+    "content": [{"type": "text", "text": "Ola"}],
+    "stop_reason": "end_turn",
+    "usage": {"input_tokens": 12, "output_tokens": 3},
+}
+
 #: A registration number used by tests that need a valid, active student
 #: without touching the real Neon database.
 ACTIVE_REGISTRATION_NUMBER = "20230001"

@@ -4,6 +4,7 @@ Each quota has its own limit and window, so an embeddings batch does not use
 up the chat budget.
 """
 
+import logging
 from dataclasses import dataclass
 
 from app.errors import QuotaExceededError
@@ -13,6 +14,7 @@ from app.limits import (
     RATE_LIMIT_MAX_REQUESTS,
     RATE_LIMIT_WINDOW_SECONDS,
 )
+from app.observability import log_event
 from app.repositories import rate_limits
 
 
@@ -80,6 +82,14 @@ async def enforce_quota(registration_number: str, quota: Quota) -> None:
         kind=quota.kind,
     )
     if not allowed:
+        log_event(
+            "quota.exceeded",
+            logging.WARNING,
+            registration_number=registration_number,
+            kind=quota.kind,
+            max_requests=quota.max_requests,
+            window_seconds=quota.window_seconds,
+        )
         raise QuotaExceededError(
             f"Rate limit exceeded: max {quota.max_requests} {quota.description} "
             f"per {quota.window_seconds}s"

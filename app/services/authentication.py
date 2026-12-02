@@ -5,12 +5,14 @@ registration_number/senha) as the `api_key` in their OpenAI/LangChain
 client, which the SDK sends as an `Authorization: Bearer <token>` header.
 """
 
+import logging
 from typing import Optional
 
 import jwt
 
 from app.config import JWT_SECRET_KEY
 from app.errors import AccessDeniedError, AuthenticationError
+from app.observability import log_event
 from app.repositories import students
 
 MISSING_TOKEN_MESSAGE = (
@@ -113,5 +115,11 @@ async def authenticate_bearer_token(authorization: Optional[str]) -> str:
     registration_number = decode_registration_number(token)
 
     if not await students.is_enrollment_active(registration_number):
+        log_event(
+            "auth.denied",
+            logging.WARNING,
+            registration_number=registration_number,
+            reason="unknown_or_inactive",
+        )
         raise AccessDeniedError("Registration number not recognized or inactive")
     return registration_number

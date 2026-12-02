@@ -4,6 +4,7 @@ import logging
 from typing import Optional
 
 from app.errors import AccessDeniedError, InvalidRequestError
+from app.observability import log_event
 
 #: Set of model names students are allowed to request. Any request for a
 #: model not in this set is rejected before it ever reaches OpenAI, which
@@ -31,9 +32,6 @@ RECOMMENDED_MODELS: set[str] = {
 ALLOWED_EMBEDDING_MODELS: set[str] = {
     "text-embedding-3-small",
 }
-
-logger = logging.getLogger(__name__)
-
 
 def validate_model(
     model_name: Optional[str], allowed_models: Optional[set[str]] = None
@@ -74,8 +72,9 @@ def validate_model(
         )
 
     if allowed_models is ALLOWED_MODELS and model_name not in RECOMMENDED_MODELS:
-        logger.warning(
-            "Model '%s' is obsolete and still allowed. Recommended models: %s",
-            model_name,
-            sorted(RECOMMENDED_MODELS),
+        log_event(
+            "model.obsolete",
+            logging.WARNING,
+            model=model_name,
+            recommended_models=sorted(RECOMMENDED_MODELS),
         )

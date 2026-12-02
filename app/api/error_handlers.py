@@ -5,6 +5,8 @@ plain domain errors, and this module turns them into ``{"detail": ...}``
 responses with the status code of each error type.
 """
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -16,6 +18,7 @@ from app.errors import (
     QuotaExceededError,
     RequestTooLargeError,
 )
+from app.observability import log_event
 
 HTTP_STATUS_BY_ERROR: dict[type[ProxyError], int] = {
     InvalidRequestError: 400,
@@ -26,13 +29,13 @@ HTTP_STATUS_BY_ERROR: dict[type[ProxyError], int] = {
 }
 
 
-async def handle_proxy_error(_request: Request, error: ProxyError) -> JSONResponse:
-    """Turn a domain error into a JSON response with its HTTP status code.
+async def handle_proxy_error(request: Request, error: ProxyError) -> JSONResponse:
+    """Turn a domain error into a JSON response and log the rejection.
 
     Parameters
     ----------
-    _request : Request
-        The request that raised the error. Not used here.
+    request : Request
+        The request that raised the error, used for the log event.
     error : ProxyError
         The domain error raised by a policy, service or dependency.
 
@@ -43,6 +46,15 @@ async def handle_proxy_error(_request: Request, error: ProxyError) -> JSONRespon
         ``{"detail": <message>}``. Unknown subtypes fall back to 500.
     """
     status_code = HTTP_STATUS_BY_ERROR.get(type(error), 500)
+    log_event(
+        "request.rejected",
+        logging.WARNING,
+        error=type(error).__name__,
+        status_code=status_code,
+        method=request.method,
+        path=request.url.path,
+        detail=str(error),
+    )
     return JSONResponse(status_code=status_code, content={"detail": str(error)})
 
 

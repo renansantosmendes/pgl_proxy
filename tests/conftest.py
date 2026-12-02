@@ -1,3 +1,5 @@
+import json
+import logging
 import os
 import sys
 import time
@@ -91,3 +93,29 @@ def mock_openai_create(monkeypatch):
     mock = AsyncMock()
     monkeypatch.setattr(openai_client.chat.completions, "create", mock)
     return mock
+
+
+@pytest.fixture
+def proxy_events(caplog):
+    """Collect the structured events the proxy logged during the test.
+
+    Parameters
+    ----------
+    caplog : pytest.LogCaptureFixture
+        Pytest fixture that captures the log records.
+
+    Returns
+    -------
+    callable
+        Returns the events logged so far, each one parsed into a dict.
+    """
+    caplog.set_level(logging.INFO, logger="pgl_proxy")
+
+    def collect():
+        return [
+            json.loads(record.getMessage())
+            for record in caplog.records
+            if record.name == "pgl_proxy"
+        ]
+
+    return collect

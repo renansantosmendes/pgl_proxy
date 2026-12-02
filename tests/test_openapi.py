@@ -2,11 +2,17 @@ import pytest
 
 from app.api.openapi import OPENAPI_TAGS
 
-PROTECTED_PATHS = ["/v1/chat/completions", "/v1/embeddings", "/v1/messages"]
+PROTECTED_PATHS = [
+    "/v1/chat/completions",
+    "/v1/embeddings",
+    "/v1/messages",
+    "/v1/messages/count_tokens",
+]
 ALL_OPERATIONS = [
     ("post", "/v1/chat/completions"),
     ("post", "/v1/embeddings"),
     ("post", "/v1/messages"),
+    ("post", "/v1/messages/count_tokens"),
     ("get", "/health"),
 ]
 

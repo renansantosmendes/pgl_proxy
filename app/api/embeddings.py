@@ -15,10 +15,10 @@ from app.api.openapi import (
     error_responses,
     json_request_body,
 )
-from app.api.request_body import read_json_body
+from app.api.request_body import log_dropped_fields, read_json_body
 from app.limits import MAX_EMBEDDING_BODY_BYTES
 from app.policies.models import ALLOWED_EMBEDDING_MODELS, validate_model
-from app.policies.payloads import sanitize_embedding_payload
+from app.policies.payloads import ALLOWED_EMBEDDING_FIELDS, sanitize_embedding_payload
 from app.services.completions import create_embedding
 
 router = APIRouter()
@@ -71,9 +71,9 @@ async def embeddings(
     JSONResponse
         The embeddings response, as OpenAI returns it.
     """
-    payload = sanitize_embedding_payload(
-        await read_json_body(request, MAX_EMBEDDING_BODY_BYTES)
-    )
+    body = await read_json_body(request, MAX_EMBEDDING_BODY_BYTES)
+    log_dropped_fields("/v1/embeddings", body, ALLOWED_EMBEDDING_FIELDS)
+    payload = sanitize_embedding_payload(body)
     validate_model(payload.get("model"), ALLOWED_EMBEDDING_MODELS)
 
     result = await create_embedding(payload, registration_number)

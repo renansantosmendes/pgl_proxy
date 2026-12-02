@@ -16,9 +16,9 @@ from app.api.openapi import (
     error_responses,
     json_request_body,
 )
-from app.api.request_body import read_json_body
+from app.api.request_body import log_dropped_fields, read_json_body
 from app.policies.models import validate_model
-from app.policies.payloads import sanitize_payload
+from app.policies.payloads import ALLOWED_PAYLOAD_FIELDS, sanitize_payload
 from app.services.completions import create_chat_completion, stream_chat_completion
 
 router = APIRouter()
@@ -75,7 +75,9 @@ async def chat_completions(
         ``StreamingResponse`` that relays OpenAI's server-sent events when
         the body has ``"stream": true``.
     """
-    payload = sanitize_payload(await read_json_body(request))
+    body = await read_json_body(request)
+    log_dropped_fields("/v1/chat/completions", body, ALLOWED_PAYLOAD_FIELDS)
+    payload = sanitize_payload(body)
     validate_model(payload.get("model"))
 
     if payload.get("stream", False):

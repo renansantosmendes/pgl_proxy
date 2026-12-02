@@ -3,21 +3,17 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from anthropic import APIError
-from conftest import ACTIVE_REGISTRATION_NUMBER, make_messages_body, make_token
+from conftest import (
+    ACTIVE_REGISTRATION_NUMBER,
+    ANTHROPIC_MESSAGE_PAYLOAD,
+    make_messages_body,
+    make_token,
+)
 
-MESSAGE_PAYLOAD = {
-    "id": "msg_test",
-    "type": "message",
-    "role": "assistant",
-    "model": "claude-haiku-5-5",
-    "content": [{"type": "text", "text": "Ola"}],
-    "stop_reason": "end_turn",
-    "usage": {"input_tokens": 12, "output_tokens": 3},
-}
 
 
 def make_message():
-    return SimpleNamespace(model_dump=lambda **_: dict(MESSAGE_PAYLOAD))
+    return SimpleNamespace(model_dump=lambda **_: dict(ANTHROPIC_MESSAGE_PAYLOAD))
 
 
 def make_stream_event(payload):

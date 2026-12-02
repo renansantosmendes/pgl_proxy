@@ -18,6 +18,7 @@ from app.services.anthropic_client import anthropic_client
 from app.services.completions import log_completion_failure, log_completion_success
 
 MESSAGES_KIND = "messages"
+COUNT_TOKENS_KIND = "count_tokens"
 
 
 def start_generation(payload: dict):
@@ -187,3 +188,37 @@ async def stream_message(payload: dict, registration_number: str) -> AsyncIterat
     log_completion_success(
         MESSAGES_KIND, payload, registration_number, started, usage=usage or None, stream=True
     )
+
+
+async def count_message_tokens(payload: dict, registration_number: str) -> dict:
+    """Ask Anthropic how many input tokens a Messages request would use.
+
+    Nothing is generated, so no Langfuse generation is opened. The call is
+    still logged, with the same events as the other Anthropic calls.
+
+    Parameters
+    ----------
+    payload : dict
+        The sanitized token counting request body.
+    registration_number : str
+        The requesting student, used in the log events.
+
+    Returns
+    -------
+    dict
+        The count, as Anthropic returns it, for example ``{"input_tokens": 14}``.
+
+    Raises
+    ------
+    APIError
+        If Anthropic rejects the call. The failure is logged before it is raised.
+    """
+    started = time.perf_counter()
+    try:
+        result = await anthropic_client.messages.count_tokens(**payload)
+    except APIError as error:
+        log_completion_failure(COUNT_TOKENS_KIND, payload, registration_number, started, error)
+        raise
+    response = result.model_dump(mode="json")
+    log_completion_success(COUNT_TOKENS_KIND, payload, registration_number, started)
+    return response

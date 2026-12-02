@@ -115,9 +115,11 @@ shared with `POST /v1/messages`.
 EMBEDDINGS_DESCRIPTION = """
 Create embeddings through OpenAI, on behalf of the authenticated student.
 
-The body follows OpenAI's Embeddings schema. `input` is one text or a list of
-texts, up to 2048 texts and 300,000 characters per request. `dimensions` must be
-between 1 and 1536. The request body can be up to 2 MiB.
+The body follows OpenAI's Embeddings schema. `input` is one text, a list of
+texts, or a list of token arrays (the form LangChain's `OpenAIEmbeddings` sends by
+default). Limits per request: 2048 inputs, 300,000 characters for texts, and
+300,000 tokens for token arrays, with at most 8191 tokens per input. `dimensions`
+must be between 1 and 1536. The request body can be up to 2 MiB.
 
 This endpoint has its own quota, separate from the chat quota.
 """
@@ -258,6 +260,28 @@ MESSAGES_STREAM_EXAMPLE = (
 )
 
 HEALTH_RESPONSE_EXAMPLE: dict[str, Any] = {"status": "ok"}
+
+COUNT_TOKENS_DESCRIPTION = """
+Count the input tokens of a Messages request with Anthropic, without generating
+any text. LangChain uses this endpoint for `get_num_tokens_from_messages`, for
+example to trim a conversation to a token budget.
+
+The body accepts `model`, `messages`, `system`, `tools`, `tool_choice` and
+`thinking`. `max_tokens` is not used. The call shares the chat quota with
+`POST /v1/messages`.
+"""
+
+COUNT_TOKENS_REQUEST_EXAMPLES: dict[str, Any] = {
+    "simple": {
+        "summary": "Count a short conversation",
+        "value": {
+            "model": "claude-haiku-5-5",
+            "messages": [{"role": "user", "content": "Explain what a reverse proxy is."}],
+        },
+    },
+}
+
+COUNT_TOKENS_RESPONSE_EXAMPLE: dict[str, Any] = {"input_tokens": 14}
 
 
 def json_request_body(examples: dict[str, Any]) -> dict[str, Any]:

@@ -48,6 +48,28 @@ The models each provider may serve are defined in
 Two OpenAI models are recommended (`gpt-5.6-luna`, `gpt-6-luna`). The other
 OpenAI models still work, but each request for one logs a `model.obsolete` event.
 
+## API documentation (Swagger UI)
+
+The proxy documents itself with OpenAPI. When the server is running, these pages
+are available:
+
+| Page | URL | Use |
+| --- | --- | --- |
+| Swagger UI | `<proxy>/docs` | Browse the endpoints, read the examples, and try requests. |
+| ReDoc | `<proxy>/redoc` | Read-only reference, with the same content. |
+| OpenAPI schema | `<proxy>/openapi.json` | Machine-readable schema, for code generators and other tools. |
+
+To try a protected endpoint from Swagger UI, click **Authorize** and paste your
+pgl_auth token into either field. The **BearerAuth** field is for
+`Authorization: Bearer`, and the **ApiKeyAuth** field is for `x-api-key`. Either one
+is enough. Then open an endpoint, choose one of its examples, and click **Execute**.
+
+The documentation is defined in [`app/api/openapi.py`](app/api/openapi.py) (tags,
+descriptions, examples and the shared error responses) and in
+[`app/api/schemas.py`](app/api/schemas.py) (the error and health bodies). The
+routes in `app/api/` reference both. When an endpoint is added or changed, update
+these files together with the tables in this README.
+
 ## How a request flows
 
 ```mermaid
@@ -309,6 +331,8 @@ app/
     embeddings.py          POST /v1/embeddings
     messages.py            POST /v1/messages
     health.py              GET /health
+    openapi.py             Swagger UI content: tags, descriptions, examples, shared errors
+    schemas.py             Error and health response models shown in the schema
   services/                Business logic: no HTTP, no SQL
     authentication.py      Token verification and the active-enrollment check
     quota.py               Per-student budgets for chat and embeddings
@@ -336,6 +360,7 @@ tests/
   test_embeddings.py       Endpoint tests for POST /v1/embeddings
   test_messages.py         Endpoint tests for POST /v1/messages
   test_observability.py    Log events, LOG_LEVEL and the request log
+  test_openapi.py          Swagger UI, schema, security schemes, examples and error responses
   api/                     Each domain error maps to its status code
   services/                Authentication, completions, quotas and Messages helpers
   policies/                Field allowlists, caps and the Messages payload rules

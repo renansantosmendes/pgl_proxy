@@ -4,6 +4,18 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.api.dependencies import require_messages_quota
+from app.api.openapi import (
+    AUTH_ERROR_DESCRIPTIONS,
+    BODY_ERROR_DESCRIPTIONS,
+    MESSAGES_DESCRIPTION,
+    MESSAGES_REQUEST_EXAMPLES,
+    MESSAGES_RESPONSE_EXAMPLE,
+    MESSAGES_STREAM_EXAMPLE,
+    QUOTA_ERROR_DESCRIPTIONS,
+    TAG_ANTHROPIC,
+    error_responses,
+    json_request_body,
+)
 from app.api.request_body import read_json_body
 from app.policies.models import ALLOWED_ANTHROPIC_MODELS, validate_model
 from app.policies.payloads import sanitize_messages_payload
@@ -12,7 +24,31 @@ from app.services.messages import create_message, stream_message
 router = APIRouter()
 
 
-@router.post("/v1/messages")
+@router.post(
+    "/v1/messages",
+    tags=[TAG_ANTHROPIC],
+    summary="Create a message (Anthropic)",
+    description=MESSAGES_DESCRIPTION,
+    responses={
+        200: {
+            "description": "The message, or an event stream when `stream` is true.",
+            "content": {
+                "application/json": {"example": MESSAGES_RESPONSE_EXAMPLE},
+                "text/event-stream": {"example": MESSAGES_STREAM_EXAMPLE},
+            },
+        },
+        **error_responses(
+            {
+                **BODY_ERROR_DESCRIPTIONS,
+                **AUTH_ERROR_DESCRIPTIONS,
+                **QUOTA_ERROR_DESCRIPTIONS,
+            }
+        ),
+    },
+    openapi_extra={
+        "requestBody": json_request_body(MESSAGES_REQUEST_EXAMPLES),
+    },
+)
 async def messages(
     request: Request,
     registration_number: str = Depends(require_messages_quota),

@@ -4,6 +4,17 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app.api.dependencies import require_embeddings_quota
+from app.api.openapi import (
+    AUTH_ERROR_DESCRIPTIONS,
+    BODY_ERROR_DESCRIPTIONS,
+    EMBEDDINGS_DESCRIPTION,
+    EMBEDDINGS_REQUEST_EXAMPLES,
+    EMBEDDINGS_RESPONSE_EXAMPLE,
+    QUOTA_ERROR_DESCRIPTIONS,
+    TAG_OPENAI,
+    error_responses,
+    json_request_body,
+)
 from app.api.request_body import read_json_body
 from app.limits import MAX_EMBEDDING_BODY_BYTES
 from app.policies.models import ALLOWED_EMBEDDING_MODELS, validate_model
@@ -13,7 +24,28 @@ from app.services.completions import create_embedding
 router = APIRouter()
 
 
-@router.post("/v1/embeddings")
+@router.post(
+    "/v1/embeddings",
+    tags=[TAG_OPENAI],
+    summary="Create embeddings (OpenAI)",
+    description=EMBEDDINGS_DESCRIPTION,
+    responses={
+        200: {
+            "description": "The embeddings, as OpenAI returns them.",
+            "content": {"application/json": {"example": EMBEDDINGS_RESPONSE_EXAMPLE}},
+        },
+        **error_responses(
+            {
+                **BODY_ERROR_DESCRIPTIONS,
+                **AUTH_ERROR_DESCRIPTIONS,
+                **QUOTA_ERROR_DESCRIPTIONS,
+            }
+        ),
+    },
+    openapi_extra={
+        "requestBody": json_request_body(EMBEDDINGS_REQUEST_EXAMPLES),
+    },
+)
 async def embeddings(
     request: Request,
     registration_number: str = Depends(require_embeddings_quota),

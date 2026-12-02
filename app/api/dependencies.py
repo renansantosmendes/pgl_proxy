@@ -1,33 +1,50 @@
 """FastAPI dependencies that authenticate the student and consume a quota.
 
 The routes depend on these functions, not on the services directly, so the
-order of checks (authentication, then quota) is defined in one place.
+order of checks (authentication, then quota) is defined in one place. The
+security schemes declared here are what Swagger UI shows under "Authorize".
 """
 
 from typing import Optional
 
-from fastapi import Depends, Header
+from fastapi import Depends, Security
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
+from app.api.openapi import API_KEY_SCHEME_DESCRIPTION, BEARER_SCHEME_DESCRIPTION
 from app.services.authentication import authenticate_bearer_token, authenticate_token
 from app.services.quota import CHAT_QUOTA, EMBEDDINGS_QUOTA, enforce_quota
 
+bearer_scheme = HTTPBearer(
+    auto_error=False,
+    scheme_name="BearerAuth",
+    description=BEARER_SCHEME_DESCRIPTION,
+)
+
+api_key_scheme = APIKeyHeader(
+    name="x-api-key",
+    auto_error=False,
+    scheme_name="ApiKeyAuth",
+    description=API_KEY_SCHEME_DESCRIPTION,
+)
+
 
 async def require_registration_number(
-    authorization: Optional[str] = Header(default=None),
-    x_api_key: Optional[str] = Header(default=None),
+    bearer: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    api_key: Optional[str] = Security(api_key_scheme),
 ) -> str:
     """Authenticate the request and return the student's registration number.
 
     The token may come in the ``Authorization: Bearer`` header (OpenAI SDK
     clients) or in the ``x-api-key`` header (Anthropic SDK clients). The
-    bearer header wins when both are present.
+    bearer header wins when both are present and carry a token.
 
     Parameters
     ----------
-    authorization : Optional[str]
-        The raw `Authorization` header sent by the client.
-    x_api_key : Optional[str]
-        The raw `x-api-key` header sent by the client.
+    bearer : Optional[HTTPAuthorizationCredentials]
+        The parsed ``Authorization: Bearer`` header, or None when it is
+        missing or does not use the Bearer scheme.
+    api_key : Optional[str]
+        The raw ``x-api-key`` header, or None when it is missing.
 
     Returns
     -------
@@ -41,9 +58,11 @@ async def require_registration_number(
     AccessDeniedError
         If the registration number is unknown or inactive.
     """
-    if authorization is None and x_api_key is not None and x_api_key.strip():
-        return await authenticate_token(x_api_key.strip())
-    return await authenticate_bearer_token(authorization)
+    if bearer is not None and bearer.credentials.strip():
+        return await authenticate_token(bearer.credentials.strip())
+    if api_key is not None and api_key.strip():
+        return await authenticate_token(api_key.strip())
+    return await authenticate_bearer_token(None)
 
 
 async def require_chat_quota(

@@ -75,6 +75,7 @@ from app.api.embeddings import router as embeddings_router
 from app.api.error_handlers import register_error_handlers
 from app.api.health import router as health_router
 from app.api.messages import router as messages_router
+from app.api.openapi import APP_DESCRIPTION, APP_VERSION, OPENAPI_TAGS
 from app.db import close_pool
 from app.observability import configure_logging, log_requests
 
@@ -106,12 +107,9 @@ configure_logging()
 
 app = FastAPI(
     title="PGL LLM Proxy",
-    description=(
-        "Gateway to LLM providers (OpenAI and Anthropic). It restricts which "
-        "models students can use, enforces enrollment and per-student quotas, "
-        "forwards requests with provider keys that are never exposed to student "
-        "code, and traces every call in Langfuse for monitoring."
-    ),
+    version=APP_VERSION,
+    description=APP_DESCRIPTION,
+    openapi_tags=OPENAPI_TAGS,
     lifespan=lifespan,
 )
 app.middleware("http")(log_requests)

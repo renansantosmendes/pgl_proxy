@@ -7,6 +7,10 @@ import os
 #: never ends up committed to source control or handed to a student.
 OPENAI_API_KEY: str = os.environ["OPENAI_API_KEY"]
 
+#: The real Anthropic API key used for the Claude models. Like the OpenAI
+#: key, it lives only on the server and is never given to a student.
+ANTHROPIC_API_KEY: str = os.environ["ANTHROPIC_API_KEY"]
+
 #: Neon Postgres connection string used to look up which student
 #: registration numbers are allowed to use the proxy.
 NEON_DATABASE_URL: str = os.environ["NEON_DATABASE_URL"]

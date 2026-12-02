@@ -60,23 +60,23 @@ def log_completion_failure(
     payload: dict,
     registration_number: str,
     started: float,
-    error: APIError,
+    error: Exception,
 ) -> None:
-    """Write a ``completion.failed`` event for an error returned by OpenAI.
+    """Write a ``completion.failed`` event for an error returned by a provider.
 
     Parameters
     ----------
     kind : str
-        The call made, such as ``chat`` or ``embeddings``.
+        The call made, such as ``chat``, ``embeddings`` or ``messages``.
     payload : dict
         The sanitized request body. Only its model name is logged.
     registration_number : str
         The student who made the call.
     started : float
         The ``time.perf_counter()`` value taken when the call started.
-    error : APIError
-        The error raised by the OpenAI SDK. Only its type and HTTP status
-        are logged, never its message or the request that caused it.
+    error : Exception
+        The error raised by the OpenAI or Anthropic SDK. Only its type and
+        HTTP status are logged, never its message or the request that caused it.
     """
     log_event(
         "completion.failed",

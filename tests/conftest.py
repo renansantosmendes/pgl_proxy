@@ -22,8 +22,8 @@ os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-at-least-32-bytes-long"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import main as app_main  # noqa: E402
-from app.auth import dependencies as auth_dependencies  # noqa: E402
-from app.rate_limit import service as rate_limit_service  # noqa: E402
+from app.repositories import rate_limits as rate_limits_repository  # noqa: E402
+from app.repositories import students as students_repository  # noqa: E402
 from app.services.openai_client import openai_client  # noqa: E402
 
 #: A registration number used by tests that need a valid, active student
@@ -58,7 +58,7 @@ def mock_is_enrollment_active(monkeypatch):
         side_effect=lambda registration_number: registration_number
         == ACTIVE_REGISTRATION_NUMBER
     )
-    monkeypatch.setattr(auth_dependencies, "is_enrollment_active", mock)
+    monkeypatch.setattr(students_repository, "is_enrollment_active", mock)
     return mock
 
 
@@ -70,7 +70,7 @@ def mock_check_rate_limit(monkeypatch):
     `mock.return_value = False` (or a `side_effect`).
     """
     mock = AsyncMock(return_value=True)
-    monkeypatch.setattr(rate_limit_service, "check_and_increment_rate_limit", mock)
+    monkeypatch.setattr(rate_limits_repository, "check_and_increment_rate_limit", mock)
     return mock
 
 

@@ -41,25 +41,29 @@ but not *credentials* — passwords and token issuance live in the separate
 
 ```
 app/
-  main.py              Application assembly: lifespan, FastAPI app, router registration
-  api/
-    chat.py            POST /v1/chat/completions
-    embeddings.py      POST /v1/embeddings
-    health.py          GET /health
-    request_body.py    Size-limited JSON body reader shared by the POST routes
-  auth/
-    dependencies.py    Bearer JWT check and active-enrollment check (require_active_registration_number)
-  rate_limit/
-    service.py         Per-student chat and embeddings quotas (FastAPI dependencies)
-  policies/
-    models.py          Model allowlists and the obsolete-model warning (validate_model)
-    payloads.py        Field allowlists and cost checks for chat and embeddings bodies
-  services/
-    openai_client.py   Single Langfuse-instrumented OpenAI client
-    streaming.py       Server-sent events relay for streaming chat completions
-  limits.py            Numeric caps on tokens, completions, body sizes and rate limits
-  db.py                Neon connection pool + registration-number/rate-limit lookups
-  config.py            Environment-derived configuration
+  main.py                  Assembly only: lifespan, FastAPI app, error handlers, routers
+  errors.py                Domain errors (no HTTP): invalid request, auth, access, quota, size
+  limits.py                Numeric caps on tokens, completions, body sizes and rate limits
+  db.py                    Shared Neon connection pool (created and closed here)
+  config.py                Environment-derived configuration
+  api/                     Controllers: HTTP only
+    dependencies.py        Authentication and quota dependencies used by the routes
+    error_handlers.py      Maps each domain error to its HTTP status code (only place)
+    request_body.py        Size-limited JSON body reader
+    chat.py                POST /v1/chat/completions
+    embeddings.py          POST /v1/embeddings
+    health.py              GET /health
+  services/                Business logic: no HTTP, no SQL
+    authentication.py      Bearer JWT verification and active-enrollment check
+    quota.py               Per-student chat and embeddings budgets
+    completions.py         OpenAI calls (plain, streamed and embeddings), traced in Langfuse
+    openai_client.py       Single Langfuse-instrumented OpenAI client
+  policies/                Pure rules: no I/O
+    models.py              Model allowlists and the obsolete-model warning
+    payloads.py            Field allowlists and cost checks for chat and embeddings bodies
+  repositories/            Data access: SQL only, no business rules
+    students.py            Roster lookup in pgl_proxy.students
+    rate_limits.py         Fixed-window counters in pgl_proxy.rate_limits and embedding_rate_limits
 db/
   schema.sql            DDL for the pgl_proxy.students table
 scripts/
@@ -67,17 +71,21 @@ scripts/
   import_students_csv.py Imports the roster CSV into pgl_proxy.students
   manage_students.py      CLI to add/activate/deactivate/list registration numbers
 tests/
-  conftest.py        Shared fixtures (test client, mocked OpenAI/Neon calls)
-  test_health.py      Tests for GET /health
-  test_validate_model.py    Tests for the model allowlist and the obsolete-model warning
-  test_chat_completions.py  Tests for POST /v1/chat/completions
-  test_embeddings.py   Tests for POST /v1/embeddings
-  auth/
-    test_dependencies.py  Tests for the JWT authentication dependency
+  conftest.py            Shared fixtures (test client, mocked OpenAI and repository calls)
+  test_health.py         Tests for GET /health
+  test_validate_model.py Tests for the model allowlist and the obsolete-model warning
+  test_chat_completions.py  Endpoint tests for POST /v1/chat/completions
+  test_embeddings.py     Endpoint tests for POST /v1/embeddings
+  api/
+    test_error_handlers.py Each domain error maps to its status code
+  services/
+    test_authentication.py Token extraction, decoding and roster check
+    test_quota.py          Quota limits, messages and enforcement
   policies/
-    test_payloads.py   Tests for the chat and embeddings field allowlists and cost checks
-  rate_limit/
-    test_service.py    Tests for the chat and embeddings quota dependencies
+    test_payloads.py       Field allowlists and cost checks
+  repositories/
+    test_students.py       Roster lookup with a fake pool
+    test_rate_limits.py    Fixed-window logic with a fake connection
 .github/workflows/
   ci.yml              GitHub Actions pipeline: structure, lint, tests with coverage, security
 .pylintrc             Lint configuration (app and scripts strict, tests with relaxed idioms)
@@ -138,7 +146,7 @@ live in [`app/limits.py`](app/limits.py):
   (256 KiB) are rejected with `413` before being parsed.
 - **Per-registration-number rate limit**: `RATE_LIMIT_MAX_REQUESTS` (20) requests per
   `RATE_LIMIT_WINDOW_SECONDS` (60) window, enforced atomically in Neon
-  (`pgl_proxy.rate_limits`, see [`app/db.py`](app/db.py)) — this works
+  (`pgl_proxy.rate_limits`, see [`app/repositories/rate_limits.py`](app/repositories/rate_limits.py)) — this works
   correctly even across multiple serverless instances, unlike an in-memory
   counter would.
 
@@ -254,13 +262,19 @@ locally with a fixed test `JWT_SECRET_KEY`, matching how `pgl_auth_server`
 signs real ones. It covers:
 
 - The `/health` endpoint.
-- The JWT authentication dependency (`require_active_registration_number`):
-  missing/malformed header, invalid/wrong-secret/expired token,
-  inactive/unknown registration number, valid token.
-- The model allowlist validation (`validate_model`).
-- `/v1/chat/completions` for missing auth, missing/disallowed models,
-  successful non-streaming completions, streaming (SSE) completions, and
-  upstream error propagation.
+- The authentication service (`authenticate_bearer_token`): missing or
+  malformed header, invalid, wrong-secret or expired token, inactive or
+  unknown registration number, valid token.
+- The quota service (`enforce_quota`): limits, messages, and the 429 when
+  the budget is used up.
+- The model allowlist (`validate_model`) and the payload checks
+  (`sanitize_payload`, `sanitize_embedding_payload`).
+- The repositories, with a fake pool: roster lookup and the fixed-window
+  counter (new window, increment, limit reached, unknown kind).
+- The error handler: every domain error becomes the right HTTP status.
+- `/v1/chat/completions` and `/v1/embeddings` end to end: missing auth,
+  missing or disallowed models, quotas, body limits, successful completions,
+  streaming (SSE), and upstream error propagation.
 
 ## Continuous integration
 
@@ -274,8 +288,9 @@ must pass for the pipeline to succeed:
 | Unit tests and coverage | The suite runs on Python 3.11, 3.12 and 3.13, with a coverage gate of 80% on `app`. |
 | Security | bandit, pip-audit over the pinned requirements, and gitleaks over the full git history. |
 
-`B608` is skipped in bandit on purpose: the table name in `app/db.py` comes from the fixed
-`RATE_LIMIT_TABLES` mapping, and every value is a bound query parameter.
+`B608` is skipped in bandit on purpose: the table name in
+`app/repositories/rate_limits.py` comes from the fixed `RATE_LIMIT_TABLES` mapping,
+and every value is a bound query parameter.
 
 `not-context-manager` is disabled in `.pylintrc` because pylint cannot see that Langfuse's
 `propagate_attributes` is a context manager.
@@ -315,14 +330,30 @@ flowchart LR
     repo --> d4["tests/"]
 ```
 
-Each request goes through the same layers, in this order:
+### Layers
+
+The code follows a controller, service and repository split. Each layer may
+only call the layers below it:
+
+| Layer | Folder | Responsibility | Knows about |
+| --- | --- | --- | --- |
+| Controller | `app/api/` | Routes, dependencies and error-to-HTTP mapping | HTTP, services, policies |
+| Service | `app/services/` | Authentication, quotas and OpenAI calls | Policies, repositories, domain errors |
+| Policy | `app/policies/` | Allowlists and payload checks, as pure functions | Domain errors only |
+| Repository | `app/repositories/` | SQL queries on the Neon tables | `app/db.py` (the pool) |
+
+Services and policies raise domain errors from `app/errors.py`, and never an
+HTTP exception. The only mapping from errors to status codes is
+`app/api/error_handlers.py`, so a status code can be changed in one place.
+
+Each request goes through the layers in this order:
 
 ```mermaid
 flowchart LR
-    student["Student client"] --> routes["api/ routes"]
-    routes --> auth["auth: bearer JWT and active enrollment"]
-    auth --> quota["rate_limit: per-student quota"]
-    quota --> policies["policies: model and payload checks"]
-    policies --> client["services: Langfuse OpenAI client"]
-    client --> openai["OpenAI API"]
+    student["Student client"] --> api["api/ controllers"]
+    api --> policies["policies/ allowlists and payload checks"]
+    api --> services["services/ authentication, quota, completions"]
+    services --> repositories["repositories/ students, rate_limits"]
+    repositories --> db["db.py Neon pool"]
+    services --> openai["OpenAI API through the Langfuse client"]
 ```

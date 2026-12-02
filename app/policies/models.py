@@ -3,7 +3,7 @@
 import logging
 from typing import Optional
 
-from fastapi import HTTPException
+from app.errors import AccessDeniedError, InvalidRequestError
 
 #: Set of model names students are allowed to request. Any request for a
 #: model not in this set is rejected before it ever reaches OpenAI, which
@@ -42,32 +42,35 @@ def validate_model(
 
     Parameters
     ----------
-    model_name:
+    model_name : Optional[str]
         The value of the "model" field from the student's request body,
-        or "None" if the field was omitted entirely.
-    allowed_models:
+        or None if the field was omitted entirely.
+    allowed_models : Optional[set[str]]
         The allowlist of the endpoint being called. Defaults to
-        "ALLOWED_MODELS" (the chat completions models).
+        ALLOWED_MODELS (the chat completions models).
 
     Raises
     ------
-    HTTPException
-        400 if "model_name" is missing, or 403 if it is not present in
-        "allowed_models".
+    InvalidRequestError
+        If `model_name` is missing.
+    AccessDeniedError
+        If `model_name` is not present in `allowed_models`.
+
+    Example
+    -------
+    >>> validate_model("gpt-4o-mini")
+    >>> validate_model("text-embedding-3-small", ALLOWED_EMBEDDING_MODELS)
     """
     if allowed_models is None:
         allowed_models = ALLOWED_MODELS
 
     if not model_name:
-        raise HTTPException(status_code=400, detail="Field 'model' is required")
+        raise InvalidRequestError("Field 'model' is required")
 
     if model_name not in allowed_models:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                f"Model '{model_name}' is not allowed. "
-                f"Allowed models: {sorted(allowed_models)}"
-            ),
+        raise AccessDeniedError(
+            f"Model '{model_name}' is not allowed. "
+            f"Allowed models: {sorted(allowed_models)}"
         )
 
     if allowed_models is ALLOWED_MODELS and model_name not in RECOMMENDED_MODELS:

@@ -187,7 +187,7 @@ jobs:
         run: uv pip install --system -r requirements-dev.txt
 
       - name: Run bandit on application code
-        # B608 is skipped on purpose: the table name in db.py comes from the fixed
+        # B608 is skipped on purpose: the table name in repositories/rate_limits.py comes from the fixed
         # RATE_LIMIT_TABLES mapping, and every value is a bound query parameter.
         run: python -m bandit -r app scripts -ll -s B608
 

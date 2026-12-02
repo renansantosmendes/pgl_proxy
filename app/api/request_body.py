@@ -2,20 +2,23 @@
 
 import json
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
+from app.errors import InvalidRequestError, RequestTooLargeError
 from app.limits import MAX_REQUEST_BODY_BYTES
 
 
 async def read_json_body(
     request: Request, max_bytes: int = MAX_REQUEST_BODY_BYTES
 ) -> dict:
-    """Read the request body, enforcing the size limit, and parse it as JSON.
+    """Read the request body, enforce the size limit and parse it as JSON.
 
     Parameters
     ----------
-    request:
+    request : Request
         The incoming FastAPI request.
+    max_bytes : int
+        Largest body accepted, in bytes.
 
     Returns
     -------
@@ -24,26 +27,20 @@ async def read_json_body(
 
     Raises
     ------
-    HTTPException
-        413 if the body exceeds `MAX_REQUEST_BODY_BYTES`, or 400 if it is
-        not a valid JSON object.
+    RequestTooLargeError
+        If the body is larger than `max_bytes`.
+    InvalidRequestError
+        If the body is not valid JSON or is not a JSON object.
     """
     body = await request.body()
     if len(body) > max_bytes:
-        raise HTTPException(
-            status_code=413,
-            detail=f"Request body exceeds {max_bytes} bytes",
-        )
+        raise RequestTooLargeError(f"Request body exceeds {max_bytes} bytes")
 
     try:
         payload = json.loads(body)
     except json.JSONDecodeError:
-        raise HTTPException(
-            status_code=400, detail="Request body is not valid JSON"
-        ) from None
+        raise InvalidRequestError("Request body is not valid JSON") from None
 
     if not isinstance(payload, dict):
-        raise HTTPException(
-            status_code=400, detail="Request body must be a JSON object"
-        )
+        raise InvalidRequestError("Request body must be a JSON object")
     return payload

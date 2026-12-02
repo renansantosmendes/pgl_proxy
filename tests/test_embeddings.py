@@ -176,5 +176,8 @@ def test_chat_keeps_the_chat_rate_limit(
     )
 
     mock_check_rate_limit.assert_awaited_once_with(
-        ACTIVE_REGISTRATION_NUMBER, RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SECONDS
+        ACTIVE_REGISTRATION_NUMBER,
+        RATE_LIMIT_MAX_REQUESTS,
+        RATE_LIMIT_WINDOW_SECONDS,
+        kind="chat",
     )

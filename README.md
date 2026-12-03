@@ -465,6 +465,10 @@ verifies.
   - `OpenAIEmbeddings` works with its default settings. It sends token arrays,
     which the proxy accepts.
   - `ChatAnthropic` extended thinking (`thinking`) is forwarded.
+  - `temperature`, `top_p` and `top_k` are not forwarded to Anthropic. The
+    `claude-haiku-5-5` model rejects them with a 400 ("deprecated for this model").
+    `ChatAnthropic` sends `temperature` by default, so the proxy drops it and
+    logs the field name. Students who pass these values get the model's defaults.
   - `ChatOpenAI` `stream_options` (used for token usage in streams),
     `reasoning_effort` and `parallel_tool_calls` are forwarded.
   - `get_num_tokens_from_messages` works through `/v1/messages/count_tokens`.

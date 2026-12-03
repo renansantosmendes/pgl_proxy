@@ -45,16 +45,15 @@ ALLOWED_PAYLOAD_FIELDS: set[str] = {
 #: The only Messages API fields the proxy will forward. The student's own
 #: `metadata` is dropped: the proxy sets `metadata.user_id` itself, so the
 #: Anthropic usage reports carry the registration number. `thinking` is kept,
-#: and its budget stays below `max_tokens`, which is capped.
+#: and its budget stays below `max_tokens`, which is capped. `temperature`,
+#: `top_p` and `top_k` are not forwarded: claude-haiku-5-5 rejects them with a
+#: 400 ("deprecated for this model"), and ChatAnthropic sends `temperature` by default.
 ALLOWED_MESSAGES_FIELDS: set[str] = {
     "model",
     "messages",
     "max_tokens",
     "system",
     "stream",
-    "temperature",
-    "top_p",
-    "top_k",
     "stop_sequences",
     "tools",
     "tool_choice",

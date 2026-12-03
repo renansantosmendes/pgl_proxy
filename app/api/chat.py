@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
 
 from app.api.dependencies import require_chat_quota
 from app.api.openapi import (
@@ -20,6 +21,7 @@ from app.api.request_body import log_dropped_fields, read_json_body
 from app.policies.models import validate_model
 from app.policies.payloads import ALLOWED_PAYLOAD_FIELDS, sanitize_payload
 from app.services.completions import create_chat_completion, stream_chat_completion
+from app.services.tracing import flush_traces
 
 router = APIRouter()
 
@@ -84,7 +86,8 @@ async def chat_completions(
         return StreamingResponse(
             stream_chat_completion(payload, registration_number),
             media_type="text/event-stream",
+            background=BackgroundTask(flush_traces),
         )
 
     completion = await create_chat_completion(payload, registration_number)
-    return JSONResponse(content=completion)
+    return JSONResponse(content=completion, background=BackgroundTask(flush_traces))

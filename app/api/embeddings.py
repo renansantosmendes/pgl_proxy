@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from starlette.background import BackgroundTask
 
 from app.api.dependencies import require_embeddings_quota
 from app.api.openapi import (
@@ -20,6 +21,7 @@ from app.limits import MAX_EMBEDDING_BODY_BYTES
 from app.policies.models import ALLOWED_EMBEDDING_MODELS, validate_model
 from app.policies.payloads import ALLOWED_EMBEDDING_FIELDS, sanitize_embedding_payload
 from app.services.completions import create_embedding
+from app.services.tracing import flush_traces
 
 router = APIRouter()
 
@@ -77,4 +79,4 @@ async def embeddings(
     validate_model(payload.get("model"), ALLOWED_EMBEDDING_MODELS)
 
     result = await create_embedding(payload, registration_number)
-    return JSONResponse(content=result)
+    return JSONResponse(content=result, background=BackgroundTask(flush_traces))

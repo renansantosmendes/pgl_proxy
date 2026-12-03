@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
 
 from app.api.dependencies import require_messages_quota
 from app.api.openapi import (
@@ -28,6 +29,7 @@ from app.policies.payloads import (
     sanitize_messages_payload,
 )
 from app.services.messages import count_message_tokens, create_message, stream_message
+from app.services.tracing import flush_traces
 
 router = APIRouter()
 
@@ -91,10 +93,11 @@ async def messages(
         return StreamingResponse(
             stream_message(payload, registration_number),
             media_type="text/event-stream",
+            background=BackgroundTask(flush_traces),
         )
 
     response = await create_message(payload, registration_number)
-    return JSONResponse(content=response)
+    return JSONResponse(content=response, background=BackgroundTask(flush_traces))
 
 
 @router.post(

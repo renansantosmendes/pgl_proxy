@@ -7,11 +7,13 @@ Each call also writes a ``completion.succeeded`` or ``completion.failed``
 event to the proxy log, without the prompt or the completion text.
 """
 
+import inspect
 import json
 import time
 from collections.abc import AsyncIterator
 
 from anthropic import APIError
+from anthropic.resources.messages import AsyncMessages
 from langfuse import get_client, propagate_attributes
 
 from app.services.anthropic_client import anthropic_client
@@ -19,6 +21,41 @@ from app.services.completions import log_completion_failure, log_completion_succ
 
 MESSAGES_KIND = "messages"
 COUNT_TOKENS_KIND = "count_tokens"
+
+SDK_NAMED_ARGUMENTS: frozenset[str] = frozenset(
+    inspect.signature(AsyncMessages.create).parameters
+) - {"self", "extra_headers", "extra_query", "extra_body", "timeout"}
+
+
+def split_request(payload: dict) -> dict:
+    """Split a request body into SDK arguments and fields sent as extra body.
+
+    The Anthropic SDK accepts only some fields as named arguments. Others,
+    such as ``temperature``, ``top_p`` and ``top_k``, are part of the API but
+    not of this SDK version, so they go in ``extra_body``. That sends them as
+    top-level fields of the JSON body, which is what the API expects.
+
+    Parameters
+    ----------
+    payload : dict
+        The sanitized request body.
+
+    Returns
+    -------
+    dict
+        Keyword arguments for ``messages.create``, with an ``extra_body`` key
+        only when some field needs it.
+
+    Example
+    -------
+    >>> split_request({"model": "claude-haiku-5-5", "temperature": 0.2})
+    {'model': 'claude-haiku-5-5', 'extra_body': {'temperature': 0.2}}
+    """
+    named = {key: value for key, value in payload.items() if key in SDK_NAMED_ARGUMENTS}
+    extra = {key: value for key, value in payload.items() if key not in SDK_NAMED_ARGUMENTS}
+    if extra:
+        named["extra_body"] = extra
+    return named
 
 
 def start_generation(payload: dict):
@@ -119,7 +156,7 @@ async def create_message(payload: dict, registration_number: str) -> dict:
         with propagate_attributes(user_id=registration_number):
             with start_generation(payload) as generation:
                 message = await anthropic_client.messages.create(
-                    **payload,
+                    **split_request(payload),
                     metadata={"user_id": registration_number},
                 )
                 response = message.model_dump(mode="json")
@@ -168,7 +205,7 @@ async def stream_message(payload: dict, registration_number: str) -> AsyncIterat
         with propagate_attributes(user_id=registration_number):
             with start_generation(payload) as generation:
                 stream = await anthropic_client.messages.create(
-                    **payload,
+                    **split_request(payload),
                     metadata={"user_id": registration_number},
                 )
                 async for event in stream:

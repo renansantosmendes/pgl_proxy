@@ -7,6 +7,7 @@ event to the proxy log. The events carry the model, the duration and the
 token usage, never the prompt or the completion text.
 """
 
+import asyncio
 import logging
 import time
 from typing import Optional
@@ -16,6 +17,7 @@ from openai import APIError
 
 from app.observability import elapsed_ms, log_event
 from app.services.openai_client import openai_client
+from app.services.tracing import flush_traces
 
 
 def log_completion_success(
@@ -118,6 +120,7 @@ async def create_chat_completion(payload: dict, registration_number: str) -> dic
                 metadata={"registration_number": registration_number},
             )
     except APIError as error:
+        await asyncio.to_thread(flush_traces)
         log_completion_failure("chat", payload, registration_number, started, error)
         raise
     result = completion.model_dump()
@@ -159,6 +162,7 @@ async def stream_chat_completion(payload: dict, registration_number: str):
             async for chunk in stream:
                 yield f"data: {chunk.model_dump_json()}\n\n".encode("utf-8")
     except APIError as error:
+        await asyncio.to_thread(flush_traces)
         log_completion_failure("chat", payload, registration_number, started, error)
         raise
     log_completion_success("chat", payload, registration_number, started, stream=True)
@@ -193,6 +197,7 @@ async def create_embedding(payload: dict, registration_number: str) -> dict:
                 metadata={"registration_number": registration_number},
             )
     except APIError as error:
+        await asyncio.to_thread(flush_traces)
         log_completion_failure("embeddings", payload, registration_number, started, error)
         raise
     response = result.model_dump()

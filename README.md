@@ -167,6 +167,10 @@ Messages) and `pgl_proxy.embedding_rate_limits`, implemented in
 
 ## Monitoring and logs
 
+Langfuse traces are sent after each response, in a background task, so the flush does not
+add to the response time. A provider error is flushed before the error is raised. Calls to
+`/v1/messages/count_tokens` are not traced, because they generate no text.
+
 The proxy writes one JSON object per event to stdout. Vercel keeps those lines in
 the function logs, so the proxy can be followed from the Vercel dashboard without
 any other tool. Langfuse holds the traces of every provider call. The logs cover

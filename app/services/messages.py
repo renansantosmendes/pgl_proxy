@@ -7,6 +7,7 @@ Each call also writes a ``completion.succeeded`` or ``completion.failed``
 event to the proxy log, without the prompt or the completion text.
 """
 
+import asyncio
 import inspect
 import json
 import time
@@ -18,6 +19,7 @@ from langfuse import get_client, propagate_attributes
 
 from app.services.anthropic_client import anthropic_client
 from app.services.completions import log_completion_failure, log_completion_success
+from app.services.tracing import flush_traces
 
 MESSAGES_KIND = "messages"
 COUNT_TOKENS_KIND = "count_tokens"
@@ -165,6 +167,7 @@ async def create_message(payload: dict, registration_number: str) -> dict:
                     usage_details=usage_details(response.get("usage")),
                 )
     except APIError as error:
+        await asyncio.to_thread(flush_traces)
         log_completion_failure(MESSAGES_KIND, payload, registration_number, started, error)
         raise
     log_completion_success(
@@ -220,6 +223,7 @@ async def stream_message(payload: dict, registration_number: str) -> AsyncIterat
                     usage_details=usage_details(usage),
                 )
     except APIError as error:
+        await asyncio.to_thread(flush_traces)
         log_completion_failure(MESSAGES_KIND, payload, registration_number, started, error)
         raise
     log_completion_success(
@@ -254,6 +258,7 @@ async def count_message_tokens(payload: dict, registration_number: str) -> dict:
     try:
         result = await anthropic_client.messages.count_tokens(**payload)
     except APIError as error:
+        await asyncio.to_thread(flush_traces)
         log_completion_failure(COUNT_TOKENS_KIND, payload, registration_number, started, error)
         raise
     response = result.model_dump(mode="json")

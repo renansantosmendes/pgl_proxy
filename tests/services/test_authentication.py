@@ -35,7 +35,7 @@ def test_expired_token_raises_authentication_error():
 def test_token_signed_with_wrong_secret_raises_authentication_error():
     bad_token = jwt.encode(
         {"sub": ACTIVE_REGISTRATION_NUMBER, "exp": 9999999999},
-        "wrong-secret",
+        "another-test-secret-at-least-32-bytes-long",
         algorithm="HS256",
     )
 
